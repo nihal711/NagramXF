@@ -203,8 +203,12 @@ final class RoundVideoCameraController {
     private boolean frameRateFallbackAttempted;
     private boolean frameRatePolicyResolved;
     private boolean force30Fps;
-    private final boolean lowLightBoost =
-            org.telegram.utils.settings.SharedSettings.roundVideoLowLightBoost.get();
+    private final RoundVideoSession.LowLight lowLightMode =
+            org.telegram.utils.settings.SharedSettings.roundVideoLowLight.get();
+    /** Any level but Smoothest starts on the wide range and lets the governor set the floor. */
+    private final boolean lowLightBoost = lowLightMode != RoundVideoSession.LowLight.SMOOTHEST;
+    private final RoundVideoLowLightGovernor lowLightGovernor =
+            new RoundVideoLowLightGovernor(lowLightMode);
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -1688,6 +1692,10 @@ final class RoundVideoCameraController {
             }
         }
         if (activeControls) {
+            Range<Integer> governedRange = lowLightGovernor.rangeFor(selection.id);
+            if (governedRange != null) {
+                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, governedRange);
+            }
             applyZoom(builder);
             applyTorch(builder);
         } else {
@@ -1725,6 +1733,19 @@ final class RoundVideoCameraController {
                     verifyTorchResult(request, result);
                     Long timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP);
                     if (timestampNs == null || timestampNs <= captureFpsLastTimestampNs) return;
+                    if (captureFpsLastTimestampNs != 0L
+                            && activeFrameRate == RoundVideoSession.FrameRate.FPS_30
+                            && lowLightGovernor.onFrame(
+                            cameraId,
+                            characteristics,
+                            activeFpsRange,
+                            timestampNs - captureFpsLastTimestampNs,
+                            result)) {
+                        diagnostics.log("low light frame rate changed: " + lowLightGovernor.describe()
+                                + ", exposureNs=" + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                                + ", iso=" + result.get(CaptureResult.SENSOR_SENSITIVITY));
+                        applyRepeatingRequest();
+                    }
                     long callbackNs = SystemClock.elapsedRealtimeNanos();
                     if (captureFpsFirstTimestampNs == 0L) {
                         captureFpsFirstTimestampNs = timestampNs;
