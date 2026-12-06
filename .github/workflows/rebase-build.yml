@@ -5,6 +5,9 @@ name: Rebase and build
 # key: the repacker re-signs it with the real one.
 
 on:
+  schedule:
+    # Every six hours, off the hour to avoid GitHub's busiest minutes.
+    - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       force:
