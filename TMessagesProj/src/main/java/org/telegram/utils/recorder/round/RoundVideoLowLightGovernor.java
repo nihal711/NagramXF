@@ -18,6 +18,9 @@ import androidx.annotation.Nullable;
  * once the sensor is observed running below it. It hands control back when the exposure the pinned
  * camera reports would also fit a 30 fps frame.
  *
+ * Changing the range stalls the camera for a few frames, so the last decision is remembered for a
+ * while: a second recording in the same dim room starts pinned instead of stalling again.
+ *
  * All methods run on the camera handler thread.
  */
 final class RoundVideoLowLightGovernor {
@@ -29,6 +32,12 @@ final class RoundVideoLowLightGovernor {
     /** A fall below the floor this soon after a release means the release was premature. */
     private static final long RELAPSE_WINDOW_NS = 4_000_000_000L;
     private static final long NOMINAL_INTERVAL_NS = 1_000_000_000L / 30;
+    /** How long a pinned camera is assumed to still be in the same light. */
+    private static final long MEMORY_NS = 10L * 60 * 1_000_000_000L;
+
+    private static String rememberedCameraId;
+    private static int rememberedFloorFps;
+    private static long rememberedAtNs;
 
     private final int floorFps;
 
@@ -46,8 +55,56 @@ final class RoundVideoLowLightGovernor {
 
     /** Range that must replace the selected one for {@code id}, or null to leave it alone. */
     @Nullable
-    Range<Integer> rangeFor(@Nullable String id) {
-        return id != null && id.equals(cameraId) ? pinnedRange : null;
+    Range<Integer> rangeFor(
+            @Nullable String id,
+            @Nullable CameraCharacteristics characteristics,
+            @Nullable Range<Integer> selectedRange
+    ) {
+        if (!governs(id, characteristics, selectedRange)) return null;
+        select(id, characteristics);
+        return pinnedRange;
+    }
+
+    private boolean governs(
+            @Nullable String id,
+            @Nullable CameraCharacteristics characteristics,
+            @Nullable Range<Integer> selectedRange
+    ) {
+        // Nothing to govern unless the selected range reaches below the floor.
+        return id != null && characteristics != null && selectedRange != null
+                && floorFps > 0
+                && selectedRange.getLower() < floorFps
+                && selectedRange.getUpper() >= floorFps;
+    }
+
+    private void select(@NonNull String id, @NonNull CameraCharacteristics characteristics) {
+        if (id.equals(cameraId)) return;
+        cameraId = id;
+        pinnedRange = null;
+        unavailable = false;
+        locked = false;
+        slowFrames = 0;
+        brightFrames = 0;
+        releasedAtNs = 0L;
+        synchronized (RoundVideoLowLightGovernor.class) {
+            if (id.equals(rememberedCameraId)
+                    && rememberedFloorFps == floorFps
+                    && SystemClock.elapsedRealtimeNanos() - rememberedAtNs < MEMORY_NS) {
+                pinnedRange = findPinnedRange(characteristics);
+            }
+        }
+    }
+
+    private void remember(boolean pinned) {
+        synchronized (RoundVideoLowLightGovernor.class) {
+            if (pinned) {
+                rememberedCameraId = cameraId;
+                rememberedFloorFps = floorFps;
+                rememberedAtNs = SystemClock.elapsedRealtimeNanos();
+            } else if (cameraId != null && cameraId.equals(rememberedCameraId)) {
+                rememberedCameraId = null;
+            }
+        }
     }
 
     /**
@@ -61,20 +118,8 @@ final class RoundVideoLowLightGovernor {
             long sensorIntervalNs,
             @NonNull TotalCaptureResult result
     ) {
-        if (id == null || characteristics == null || selectedRange == null) return false;
-        // Nothing to govern unless the selected range reaches below the floor.
-        if (floorFps <= 0 || selectedRange.getLower() >= floorFps || selectedRange.getUpper() < floorFps) {
-            return false;
-        }
-        if (!id.equals(cameraId)) {
-            cameraId = id;
-            pinnedRange = null;
-            unavailable = false;
-            locked = false;
-            slowFrames = 0;
-            brightFrames = 0;
-            releasedAtNs = 0L;
-        }
+        if (!governs(id, characteristics, selectedRange)) return false;
+        select(id, characteristics);
         if (unavailable) return false;
         return pinnedRange == null
                 ? pinIfTooSlow(characteristics, sensorIntervalNs)
@@ -95,6 +140,7 @@ final class RoundVideoLowLightGovernor {
             return false;
         }
         pinnedRange = range;
+        remember(true);
         slowFrames = 0;
         brightFrames = 0;
         if (releasedAtNs != 0L && SystemClock.elapsedRealtimeNanos() - releasedAtNs < RELAPSE_WINDOW_NS) {
@@ -107,6 +153,7 @@ final class RoundVideoLowLightGovernor {
             @NonNull CameraCharacteristics characteristics,
             @NonNull TotalCaptureResult result
     ) {
+        remember(true);
         if (locked) return false;
         Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
         if (exposureNs == null) return false;
@@ -119,6 +166,7 @@ final class RoundVideoLowLightGovernor {
                 * (sensitivity == null || sensitivityRange == null ? 1d : (double) sensitivity / sensitivityRange.getUpper());
         brightFrames = needed <= NOMINAL_INTERVAL_NS * 0.75d ? brightFrames + 1 : 0;
         if (brightFrames < BRIGHT_FRAMES_TO_RELEASE) return false;
+        remember(false);
         pinnedRange = null;
         slowFrames = 0;
         brightFrames = 0;
