@@ -104,6 +104,11 @@ final class RoundVideoMp4Writer {
         return encoderFrameRate;
     }
 
+    /** Returns the size of the file written so far. */
+    synchronized long getAvailableSize() {
+        return availableSize;
+    }
+
     /** Returns the presentation duration of the samples written so far. */
     synchronized long getDurationMs() {
         long durationUs = videoTimeline.nextPresentationTimeUs();
