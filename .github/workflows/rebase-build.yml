@@ -92,7 +92,7 @@ jobs:
 
       - name: Set up JDK
         if: steps.existing.outputs.skip != 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -169,9 +169,9 @@ jobs:
           apk=$(ls src/TMessagesProj/build/outputs/apk/normal/staging/*.apk | head -1)
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | head -1)
-          package=$(sed -E "s/.*name='([^']+)'.*/\1/" <<< "$badging")
-          version_code=$(sed -E "s/.*versionCode='([^']+)'.*/\1/" <<< "$badging")
-          version_name=$(sed -E "s/.*versionName='([^']+)'.*/\1/" <<< "$badging")
+          package=$(sed -E "s/^package: name='([^']+)'.*/\1/" <<< "$badging")
+          version_code=$(sed -E "s/.* versionCode='([^']+)'.*/\1/" <<< "$badging")
+          version_name=$(sed -E "s/.* versionName='([^']+)'.*/\1/" <<< "$badging")
           mkdir -p dist
           name="NagramXF-v${version_name}-${version_code}-normal-arm64-v8a.apk"
           cp "$apk" "dist/$name"
