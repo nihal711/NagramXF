@@ -32,6 +32,10 @@ public final class SharedSettings {
     public static final BooleanSetting roundVideoLowLightBoost =
         BooleanSetting.of("round_video_low_light_boost", false);
 
+    /** Keeps the other camera streaming while recording so switching cameras is instant. */
+    public static final BooleanSetting roundVideoInstantSwitch =
+        BooleanSetting.of("round_video_instant_switch", true);
+
     public static final BooleanSetting roundVideoComposition =
         BooleanSetting.of("round_video_composition", true);
 

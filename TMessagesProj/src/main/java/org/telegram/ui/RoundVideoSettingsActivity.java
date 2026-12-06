@@ -40,11 +40,12 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_FRAME_RATE = 3;
     private static final int ROW_BITRATE = 4;
     private static final int ROW_LOW_LIGHT_BOOST = 5;
-    private static final int ROW_GENERAL_INFO = 6;
-    private static final int ROW_COMPOSITION_HEADER = 7;
-    private static final int ROW_COMPOSITION = 8;
-    private static final int ROW_COMPOSITION_INFO = 9;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 10 : 7;
+    private static final int ROW_INSTANT_SWITCH = 6;
+    private static final int ROW_GENERAL_INFO = 7;
+    private static final int ROW_COMPOSITION_HEADER = 8;
+    private static final int ROW_COMPOSITION = 9;
+    private static final int ROW_COMPOSITION_INFO = 10;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 11 : 8;
 
     private static final int[] BITRATES = {
             750_000,
@@ -152,6 +153,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         } else if (position == ROW_LOW_LIGHT_BOOST) {
             SharedSettings.roundVideoLowLightBoost.set(!SharedSettings.roundVideoLowLightBoost.get());
             adapter.notifyItemChanged(position);
+        } else if (position == ROW_INSTANT_SWITCH) {
+            SharedSettings.roundVideoInstantSwitch.set(!SharedSettings.roundVideoInstantSwitch.get());
+            adapter.notifyItemChanged(position);
         } else if (position == ROW_COMPOSITION) {
             SharedSettings.roundVideoComposition.set(!SharedSettings.roundVideoComposition.get());
             adapter.notifyItemChanged(position);
@@ -211,6 +215,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_FRAME_RATE
                     || position == ROW_BITRATE
                     || position == ROW_LOW_LIGHT_BOOST
+                    || position == ROW_INSTANT_SWITCH
                     || position == ROW_COMPOSITION;
         }
 
@@ -249,6 +254,12 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     cell.setTextAndCheck(
                             LocaleController.getString(R.string.RoundVideoLowLightBoost),
                             SharedSettings.roundVideoLowLightBoost.get(),
+                            true
+                    );
+                } else if (position == ROW_INSTANT_SWITCH) {
+                    cell.setTextAndCheck(
+                            LocaleController.getString(R.string.RoundVideoInstantSwitch),
+                            SharedSettings.roundVideoInstantSwitch.get(),
                             false
                     );
                 } else {
@@ -299,6 +310,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 return TYPE_HEADER;
             }
             if (position == ROW_LOW_LIGHT_BOOST
+                    || position == ROW_INSTANT_SWITCH
                     || position == ROW_COMPOSITION) {
                 return TYPE_CHECK;
             }

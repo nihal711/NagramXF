@@ -1768,7 +1768,15 @@ final class RoundVideoCameraController {
                             + ", over100ms=" + captureSensorGapsOver100Ms
                             + "}, callbackIntervalMs={avg="
                             + averageMs(captureCallbackIntervalTotalNs, captureCallbackIntervalCount)
-                            + ", max=" + nanosToMs(captureCallbackIntervalMaximumNs) + "}");
+                            + ", max=" + nanosToMs(captureCallbackIntervalMaximumNs) + "}"
+                            + ", exposureNs=" + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                            + ", frameDurationNs=" + result.get(CaptureResult.SENSOR_FRAME_DURATION)
+                            + ", iso=" + result.get(CaptureResult.SENSOR_SENSITIVITY)
+                            + ", antibanding=" + result.get(CaptureResult.CONTROL_AE_ANTIBANDING_MODE)
+                            + ", resultFpsRange=" + result.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)
+                            + ", aeState=" + result.get(CaptureResult.CONTROL_AE_STATE)
+                            + ", stabilization=" + result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                            + ", sceneMode=" + result.get(CaptureResult.CONTROL_SCENE_MODE));
                     resetCaptureFpsMeasurement();
                     captureFpsFirstTimestampNs = timestampNs;
                     captureFpsLastTimestampNs = timestampNs;
@@ -2119,6 +2127,13 @@ final class RoundVideoCameraController {
         }
         if (!DualCameraView.roundDualAvailableStatic(context)) {
             dualDisabled = true;
+            return;
+        }
+        if (!org.telegram.utils.settings.SharedSettings.roundVideoInstantSwitch.get()) {
+            // Keeping the second camera streaming makes switching instant, but every sensor
+            // behind both cameras stays powered for the whole recording.
+            dualDisabled = true;
+            diagnostics.log("camera dual-active capability: supported=false, reason=disabled in settings");
             return;
         }
         if (dualPairSupported) {
