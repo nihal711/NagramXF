@@ -39,17 +39,27 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_CAMERA_RESOLUTION = 2;
     private static final int ROW_FRAME_RATE = 3;
     private static final int ROW_BITRATE = 4;
-    private static final int ROW_GENERAL_INFO = 5;
-    private static final int ROW_COMPOSITION_HEADER = 6;
-    private static final int ROW_COMPOSITION = 7;
-    private static final int ROW_COMPOSITION_INFO = 8;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 9 : 6;
+    private static final int ROW_LOW_LIGHT_BOOST = 5;
+    private static final int ROW_GENERAL_INFO = 6;
+    private static final int ROW_COMPOSITION_HEADER = 7;
+    private static final int ROW_COMPOSITION = 8;
+    private static final int ROW_COMPOSITION_INFO = 9;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 10 : 7;
 
     private static final int[] BITRATES = {
             750_000,
             1_000_000,
             1_200_000,
-            2_000_000
+            2_000_000,
+            3_000_000,
+            4_000_000,
+            6_000_000
+    };
+
+    private static final RoundVideoSession.OutputResolution[] OUTPUT_RESOLUTIONS = {
+            RoundVideoSession.OutputResolution.P640,
+            RoundVideoSession.OutputResolution.P480,
+            RoundVideoSession.OutputResolution.P360
     };
 
     private RecyclerListView listView;
@@ -106,10 +116,8 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         if (position == ROW_OUTPUT_RESOLUTION) {
             showChoice(
                     R.string.RoundVideoOutputResolution,
-                    new CharSequence[]{"480p", "360p"},
-                    index -> SharedSettings.roundVideoOutputResolution.set(index == 0
-                            ? RoundVideoSession.OutputResolution.P480
-                            : RoundVideoSession.OutputResolution.P360)
+                    new CharSequence[]{"640p", "480p", "360p"},
+                    index -> SharedSettings.roundVideoOutputResolution.set(OUTPUT_RESOLUTIONS[index])
             );
         } else if (position == ROW_CAMERA_RESOLUTION) {
             showChoice(
@@ -133,7 +141,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             );
         } else if (position == ROW_BITRATE) {
             CharSequence[] labels = new CharSequence[BITRATES.length];
-            for (int i = 0; i < (BITRATES.length - (BuildConfig.DEBUG_PRIVATE_VERSION ? 0 : 1)); i++) {
+            for (int i = 0; i < BITRATES.length; i++) {
                 labels[i] = formatBitrate(BITRATES[i]);
             }
             showChoice(
@@ -141,6 +149,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     labels,
                     index -> SharedSettings.roundVideoVideoBitrate.set(BITRATES[index])
             );
+        } else if (position == ROW_LOW_LIGHT_BOOST) {
+            SharedSettings.roundVideoLowLightBoost.set(!SharedSettings.roundVideoLowLightBoost.get());
+            adapter.notifyItemChanged(position);
         } else if (position == ROW_COMPOSITION) {
             SharedSettings.roundVideoComposition.set(!SharedSettings.roundVideoComposition.get());
             adapter.notifyItemChanged(position);
@@ -199,6 +210,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_CAMERA_RESOLUTION
                     || position == ROW_FRAME_RATE
                     || position == ROW_BITRATE
+                    || position == ROW_LOW_LIGHT_BOOST
                     || position == ROW_COMPOSITION;
         }
 
@@ -233,11 +245,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                         : LocaleController.getString(R.string.RoundVideoComposition));
             } else if (holder.getItemViewType() == TYPE_CHECK) {
                 TextCheckCell cell = (TextCheckCell) holder.itemView;
-                cell.setTextAndCheck(
-                        LocaleController.getString(R.string.RoundVideoCompositionEnabled),
-                        SharedSettings.roundVideoComposition.get(),
-                        false
-                );
+                if (position == ROW_LOW_LIGHT_BOOST) {
+                    cell.setTextAndCheck(
+                            LocaleController.getString(R.string.RoundVideoLowLightBoost),
+                            SharedSettings.roundVideoLowLightBoost.get(),
+                            false
+                    );
+                } else {
+                    cell.setTextAndCheck(
+                            LocaleController.getString(R.string.RoundVideoCompositionEnabled),
+                            SharedSettings.roundVideoComposition.get(),
+                            false
+                    );
+                }
             } else if (holder.getItemViewType() == TYPE_VALUE) {
                 TextSettingsCell cell = (TextSettingsCell) holder.itemView;
                 if (position == ROW_OUTPUT_RESOLUTION) {
@@ -262,7 +282,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoBitrate),
                             formatBitrate(SharedSettings.roundVideoVideoBitrate.get()),
-                            false
+                            true
                     );
                 }
             } else {
@@ -278,7 +298,8 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             if (position == ROW_GENERAL_HEADER || position == ROW_COMPOSITION_HEADER) {
                 return TYPE_HEADER;
             }
-            if (position == ROW_COMPOSITION) {
+            if (position == ROW_LOW_LIGHT_BOOST
+                    || position == ROW_COMPOSITION) {
                 return TYPE_CHECK;
             }
             if (position == ROW_GENERAL_INFO || position == ROW_COMPOSITION_INFO) {
