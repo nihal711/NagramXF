@@ -28,9 +28,9 @@ public final class SharedSettings {
     public static final IntSetting roundVideoVideoBitrate =
         IntSetting.of("round_video_video_bitrate", 3_000_000);
 
-    /** Lets the camera lower its frame rate in dim light for a brighter but less smooth video. */
-    public static final BooleanSetting roundVideoLowLightBoost =
-        BooleanSetting.of("round_video_low_light_boost", false);
+    /** How far the camera may slow down in dim light for a brighter but less smooth video. */
+    public static final EnumSetting<RoundVideoSession.LowLight> roundVideoLowLight =
+        EnumSetting.of("round_video_low_light", RoundVideoSession.LowLight.SMOOTHEST);
 
     /** Keeps the other camera streaming while recording so switching cameras is instant. */
     public static final BooleanSetting roundVideoInstantSwitch =

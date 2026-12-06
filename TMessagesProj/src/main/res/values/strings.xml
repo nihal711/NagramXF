@@ -11561,9 +11561,15 @@
     <string name="RoundVideoCameraResolutionLow">Low</string>
     <string name="RoundVideoFrameRate">Frame rate</string>
     <string name="RoundVideoBitrate">Video bitrate</string>
-    <string name="RoundVideoLowLightBoost">Brighter low light</string>
-    <string name="RoundVideoGeneralInfo">60 FPS is used only when both front and rear cameras support it. Otherwise recording falls back to 30 FPS.\n\nBrighter low light lets the camera slow down in dim scenes. The video gets brighter but less smooth and more blurred by motion.\n\nInstant camera switch keeps both cameras running while recording. Switching is immediate but uses more power.</string>
+    <string name="RoundVideoGeneralInfo">60 FPS is used only when both front and rear cameras support it. Otherwise recording falls back to 30 FPS.</string>
+    <string name="RoundVideoLowLight">Low light</string>
+    <string name="RoundVideoLowLightSmoothest">Smoothest (30 FPS)</string>
+    <string name="RoundVideoLowLightBalanced">Balanced (24 FPS or more)</string>
+    <string name="RoundVideoLowLightBrighter">Brighter (15 FPS or more)</string>
+    <string name="RoundVideoLowLightBrightest">Brightest (camera decides)</string>
+    <string name="RoundVideoLowLightInfo">Low light sets how far the camera may slow down in dim scenes when recording at 30 FPS. A slower frame rate gives a brighter, cleaner picture but less smooth motion. In good light every level records at 30 FPS.</string>
     <string name="RoundVideoInstantSwitch">Instant camera switch</string>
+    <string name="RoundVideoInstantSwitchInfo">Instant camera switch keeps both cameras running while recording. Switching is immediate but uses more power.</string>
     <string name="RoundVideoComposition">Composition</string>
     <string name="RoundVideoCompositionEnabled">Round video styling</string>
     <string name="RoundVideoCompositionInfo">Disable styling to record a plain square without outside-circle blur, dimming or Telegram overlays.</string>
