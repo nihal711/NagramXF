@@ -323,6 +323,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
                 cell.setText(position == ROW_GENERAL_INFO
                         ? LocaleController.getString(R.string.RoundVideoGeneralInfo)
+                        + "\n\n" + LocaleController.getString(R.string.RoundVideoBitrateInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoLowLightInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoInstantSwitchInfo)
                         : LocaleController.getString(R.string.RoundVideoCompositionInfo));

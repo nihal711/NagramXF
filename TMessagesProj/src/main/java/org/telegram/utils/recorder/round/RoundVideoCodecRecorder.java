@@ -8,6 +8,7 @@ import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.media.MediaRecorder;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
 import android.view.Surface;
@@ -26,6 +27,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
 
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BIT_RATE = 64_000;
+    private static final long BITRATE_CHECK_INTERVAL_US = 500_000L;
     private static final int AUDIO_BYTES_PER_FRAME = 2;
     private static final int AUDIO_FRAMES_PER_INPUT = 1024;
     private static final int AUDIO_BYTES_PER_INPUT =
@@ -40,6 +42,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private final long timelineOffsetUs;
     private final int outputSize;
     private final int videoBitrate;
+    private final RoundVideoBitrateBudget bitrateBudget;
     private final int videoFrameRate;
     private final RoundVideoDiagnostics diagnostics;
     private final ErrorListener errorListener;
@@ -92,6 +95,10 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private int droppedVideoAfterStop;
     private boolean audioStartAligned;
     private long alignedAudioStartDeltaUs;
+    private int appliedVideoBitrate;
+    private int lowestVideoBitrate;
+    private int videoBitrateChanges;
+    private long lastBitrateCheckPtsUs;
 
     RoundVideoCodecRecorder(
             @NonNull RoundVideoMp4Writer writer,
@@ -107,6 +114,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         this.timelineOffsetUs = timelineOffsetUs;
         this.outputSize = outputSize;
         this.videoBitrate = videoBitrate;
+        this.bitrateBudget = new RoundVideoBitrateBudget(videoBitrate, AUDIO_BIT_RATE);
         this.videoFrameRate = videoFrameRate;
         this.diagnostics = diagnostics;
         this.errorListener = errorListener;
@@ -268,6 +276,9 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         droppedVideoAfterStop = 0;
         audioStartAligned = false;
         alignedAudioStartDeltaUs = Long.MIN_VALUE;
+        appliedVideoBitrate = lowestVideoBitrate = videoBitrate;
+        videoBitrateChanges = 0;
+        lastBitrateCheckPtsUs = Long.MIN_VALUE;
         audioReadyListener = null;
         videoReadyListener = null;
         pendingAudioSamples.clear();
@@ -358,6 +369,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                             recordSampleStats(true, info);
                             recordCodecLatency(info.presentationTimeUs);
                             writeSample(true, videoCodec.getOutputBuffer(index), info);
+                            updateVideoBitrate(info.presentationTimeUs);
                         } else {
                             droppedVideoAfterStop++;
                         }
@@ -371,6 +383,31 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
             else diagnostics.error("video drain failed while stopping", e);
         } finally {
             onWorkerExited();
+        }
+    }
+
+    /**
+     * Lowers the encoder bitrate as the recording grows so the file stays small enough to be
+     * delivered as a round video message. See {@link RoundVideoBitrateBudget}.
+     */
+    private void updateVideoBitrate(long ptsUs) {
+        if (lastBitrateCheckPtsUs != Long.MIN_VALUE
+                && ptsUs - lastBitrateCheckPtsUs < BITRATE_CHECK_INTERVAL_US) {
+            return;
+        }
+        lastBitrateCheckPtsUs = ptsUs;
+        int target = bitrateBudget.bitrateAt(writer.getDurationMs(), writer.getAvailableSize());
+        // Skip changes too small to matter.
+        if (Math.abs(target - appliedVideoBitrate) * 25L < appliedVideoBitrate) return;
+        try {
+            Bundle parameters = new Bundle();
+            parameters.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, target);
+            videoCodec.setParameters(parameters);
+            appliedVideoBitrate = target;
+            lowestVideoBitrate = Math.min(lowestVideoBitrate, target);
+            videoBitrateChanges++;
+        } catch (RuntimeException e) {
+            diagnostics.error("video bitrate change failed: target=" + target, e);
         }
     }
 
@@ -701,6 +738,10 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                 + ", videoBytes=" + videoBytes
                 + ", videoPts=" + ptsRange(firstVideoPtsUs, lastVideoPtsUs)
                 + ", actualVideoBitrate=" + bitrate(videoBytes, videoDurationUs)
+                + ", configuredVideoBitrate=" + videoBitrate
+                + ", finalVideoBitrate=" + appliedVideoBitrate
+                + ", lowestVideoBitrate=" + lowestVideoBitrate
+                + ", videoBitrateChanges=" + videoBitrateChanges
                 + ", keyframes=" + videoKeyframes
                 + ", maxKeyframeIntervalUs=" + maximumKeyframeIntervalUs
                 + ", nonMonotonicVideoPts=" + nonMonotonicVideoPts
