@@ -1692,7 +1692,9 @@ final class RoundVideoCameraController {
             }
         }
         if (activeControls) {
-            Range<Integer> governedRange = lowLightGovernor.rangeFor(selection.id);
+            Range<Integer> governedRange = selection.frameRate == RoundVideoSession.FrameRate.FPS_30
+                    ? lowLightGovernor.rangeFor(selection.id, selection.characteristics, selection.fpsRange)
+                    : null;
             if (governedRange != null) {
                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, governedRange);
             }
