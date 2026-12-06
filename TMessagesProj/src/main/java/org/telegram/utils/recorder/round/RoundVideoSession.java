@@ -53,6 +53,29 @@ public final class RoundVideoSession {
         }
     }
 
+    /** How far the camera may lower its frame rate in dim light when recording at 30 fps. */
+    public enum LowLight {
+        /** Never slows down: steady motion, darker and grainier picture. */
+        SMOOTHEST(30),
+        /** Slows down to 24 fps. */
+        BALANCED(24),
+        /** Slows down to 15 fps. */
+        BRIGHTER(15),
+        /** Slows down as far as the camera chooses, usually 10 fps. */
+        BRIGHTEST(0);
+
+        private final int floorFps;
+
+        LowLight(int floorFps) {
+            this.floorFps = floorFps;
+        }
+
+        /** Returns the lowest allowed frames per second, or zero when the camera decides. */
+        public int getFloorFps() {
+            return floorFps;
+        }
+    }
+
     /** Preferred Camera2 source resolution relative to the encoded output. */
     public enum CameraResolution {
         /** Uses a source crop twice the output size. */
