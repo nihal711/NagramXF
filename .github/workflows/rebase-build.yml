@@ -1,0 +1,286 @@
+name: Rebase and build
+
+# Rebases the patch branch onto the newest upstream commit that passed upstream's own CI,
+# builds one arm64 APK and publishes it as a release. The APK is signed with a throwaway
+# key: the repacker re-signs it with the real one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if this exact code was already released
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: rebase-build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: Keeperorowner/NagramXF
+  UPSTREAM_BRANCH: canary
+  PATCH_BRANCH: hq-video-messages
+  PATCH_AUTHOR: nihal711@users.noreply.github.com
+  KEEP_RELEASES: "5"
+  ISSUE_TITLE: Automatic build needs attention
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Rebase and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+      CCACHE_HARDLINK: "true"
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_MAXSIZE: "5G"
+    steps:
+      - name: Check out automation scripts
+        uses: actions/checkout@v4
+        with:
+          path: automation
+
+      - name: Check out patch branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PATCH_BRANCH }}
+          path: src
+          fetch-depth: 0
+
+      - name: Find the upstream commit to build on
+        id: upstream
+        run: |
+          # Newest upstream commit whose own CI build succeeded, so a broken tip is never built.
+          sha=$(gh api "repos/$UPSTREAM_REPO/actions/runs?branch=$UPSTREAM_BRANCH&status=success&event=push&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""' || true)
+          echo "Verified upstream commit: ${sha:-none found}"
+          echo "target=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase
+        id: rebase
+        working-directory: src
+        env:
+          TARGET_SHA: ${{ steps.upstream.outputs.target }}
+          CONFLICT_FILE: ${{ runner.temp }}/rebase-conflicts.txt
+        run: |
+          echo "original=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          ../automation/rebase.sh
+
+      - name: Check whether this code was already released
+        id: existing
+        run: |
+          upstream=${{ steps.rebase.outputs.upstream_sha }}
+          tree=${{ steps.rebase.outputs.tree }}
+          tag="auto-${upstream:0:7}-${tree:0:7}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $tag already exists, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch submodules
+        if: steps.existing.outputs.skip != 'true'
+        working-directory: src
+        run: git submodule update --init --recursive --jobs 4
+
+      - name: Set up JDK
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Ccache
+        if: steps.existing.outputs.skip != 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          append-timestamp: false
+
+      - name: Set up Gradle
+        if: steps.existing.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      - name: Set up Gradle cache
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle
+          key: gradle-${{ hashFiles('src/**/*.gradle') }}
+
+      - name: Set up Android SDK Tools
+        if: steps.existing.outputs.skip != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          # ndk must match ndkVersion in the root build.gradle
+          packages: "build-tools;36.0.0 ndk;27.2.12479018 platforms;android-36"
+
+      - name: Set up Python (Chaquopy bridge source build)
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.9'
+
+      - name: Install Cython (Chaquopy bridge source build)
+        if: steps.existing.outputs.skip != 'true'
+        run: pip install Cython==3.0.11
+
+      - name: Configure the build
+        if: steps.existing.outputs.skip != 'true'
+        working-directory: src
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" >> local.properties
+          MEMORY_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
+          if [ "$MEMORY_GB" -ge 12 ]; then
+            sed -i '/^org\.gradle\.jvmargs=/d' gradle.properties
+            echo "org.gradle.jvmargs=-Xmx8G -XX:MaxMetaspaceSize=2G -XX:+UseParallelGC -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8" >> gradle.properties
+          fi
+          # The repository's own keystore has a password we do not have.
+          rm -f TMessagesProj/release.keystore
+          keytool -genkeypair -keystore TMessagesProj/release.keystore -storetype PKCS12 \
+            -storepass android -keypass android -alias androidkey \
+            -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=NagramXF automatic build"
+
+      - name: Build
+        if: steps.existing.outputs.skip != 'true'
+        working-directory: src
+        env:
+          NATIVE_TARGET: arm64-v8a
+          KEYSTORE_PASS: android
+          ALIAS_NAME: androidkey
+          ALIAS_PASS: android
+          COMMIT_ID: ${{ steps.rebase.outputs.head_sha }}
+        run: |
+          export BUILD_TIMESTAMP=$(date +%s)
+          ./gradlew --console=plain :TMessagesProj:assembleNormalStaging
+
+      - name: Collect the APK
+        if: steps.existing.outputs.skip != 'true'
+        id: apk
+        run: |
+          apk=$(ls src/TMessagesProj/build/outputs/apk/normal/staging/*.apk | head -1)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | head -1)
+          package=$(sed -E "s/.*name='([^']+)'.*/\1/" <<< "$badging")
+          version_code=$(sed -E "s/.*versionCode='([^']+)'.*/\1/" <<< "$badging")
+          version_name=$(sed -E "s/.*versionName='([^']+)'.*/\1/" <<< "$badging")
+          mkdir -p dist
+          name="NagramXF-v${version_name}-${version_code}-normal-arm64-v8a.apk"
+          cp "$apk" "dist/$name"
+          (cd dist && sha256sum "$name" > SHA256SUMS)
+          git -C src format-patch --quiet -o "$PWD/patches" "${{ steps.rebase.outputs.upstream_sha }}..HEAD"
+          tar -czf dist/patches.tar.gz patches
+          jq -n \
+            --arg apk "$name" \
+            --arg sha256 "$(cut -d' ' -f1 dist/SHA256SUMS)" \
+            --arg package "$package" \
+            --arg version_name "$version_name" \
+            --argjson version_code "$version_code" \
+            --arg upstream_repo "$UPSTREAM_REPO" \
+            --arg upstream_branch "$UPSTREAM_BRANCH" \
+            --arg upstream_sha "${{ steps.rebase.outputs.upstream_sha }}" \
+            --arg head_sha "${{ steps.rebase.outputs.head_sha }}" \
+            --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{apk: $apk, sha256: $sha256, package: $package, version_name: $version_name,
+              version_code: $version_code, upstream_repo: $upstream_repo,
+              upstream_branch: $upstream_branch, upstream_sha: $upstream_sha,
+              head_sha: $head_sha, built_at: $built_at, run_url: $run_url}' > dist/build.json
+          cat dist/build.json
+          {
+            echo "name=$name"
+            echo "version_name=$version_name"
+            echo "version_code=$version_code"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Push the rebased branch
+        if: steps.existing.outputs.skip != 'true' && steps.rebase.outputs.rebased == 'true'
+        id: push
+        working-directory: src
+        run: |
+          # The workflow token may not push commits that change upstream's workflow files.
+          # The release below does not depend on this push.
+          if git push --force-with-lease="$PATCH_BRANCH:${{ steps.rebase.outputs.original }}" \
+               origin "HEAD:refs/heads/$PATCH_BRANCH"; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not push the rebased $PATCH_BRANCH branch. The release still contains the rebased code; patches.tar.gz has the commits."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish the release
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          tag=${{ steps.existing.outputs.tag }}
+          upstream=${{ steps.rebase.outputs.upstream_sha }}
+          # Tag the built commit when it exists on the fork, otherwise this automation commit.
+          target=$GITHUB_SHA
+          if [ "${{ steps.rebase.outputs.rebased }}" != "true" ] || [ "${{ steps.push.outputs.pushed }}" = "true" ]; then
+            target=${{ steps.rebase.outputs.head_sha }}
+          fi
+          {
+            echo "Automatic build of \`$PATCH_BRANCH\` on top of [$UPSTREAM_REPO@${upstream:0:7}](https://github.com/$UPSTREAM_REPO/commit/$upstream) (\`$UPSTREAM_BRANCH\`)."
+            echo
+            echo "- Version: ${{ steps.apk.outputs.version_name }} (${{ steps.apk.outputs.version_code }})"
+            echo "- Patch commits: ${{ steps.rebase.outputs.patches }}, in \`patches.tar.gz\`"
+            echo "- Signed with a throwaway key. Run it through the repacker before installing."
+          } > notes.md
+          gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$target" \
+            --title "${{ steps.apk.outputs.version_name }} (${{ steps.apk.outputs.version_code }})" \
+            --notes-file notes.md \
+            "dist/${{ steps.apk.outputs.name }}" dist/SHA256SUMS dist/build.json dist/patches.tar.gz
+
+      - name: Remove old automatic releases
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | startswith(\"auto-\"))] | sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r old; do
+            echo "Deleting $old"
+            gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done
+
+      - name: Close the attention issue
+        if: success()
+        run: |
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[].number' |
+          while read -r number; do
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+              --comment "Resolved: [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) succeeded."
+          done
+
+      - name: Open an attention issue
+        if: failure()
+        env:
+          CONFLICT: ${{ steps.rebase.outputs.conflict }}
+          CONFLICT_FILE: ${{ runner.temp }}/rebase-conflicts.txt
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            if [ "$CONFLICT" = "true" ]; then
+              echo "Rebasing \`$PATCH_BRANCH\` onto \`$UPSTREAM_REPO\` \`$UPSTREAM_BRANCH\` stopped on a conflict in:"
+              echo
+              sed 's/^/- `/; s/$/`/' "$CONFLICT_FILE"
+              echo
+              echo "Rebase the branch by hand, push it, then run the workflow again."
+            else
+              echo "The automatic build failed before a release could be published."
+            fi
+            echo
+            echo "Run: $run_url"
+          } > issue.md
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file issue.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body-file issue.md
+          fi
