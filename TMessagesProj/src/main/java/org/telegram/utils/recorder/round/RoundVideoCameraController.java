@@ -203,6 +203,8 @@ final class RoundVideoCameraController {
     private boolean frameRateFallbackAttempted;
     private boolean frameRatePolicyResolved;
     private boolean force30Fps;
+    private final boolean lowLightBoost =
+            org.telegram.utils.settings.SharedSettings.roundVideoLowLightBoost.get();
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -2339,7 +2341,7 @@ final class RoundVideoCameraController {
                 CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
         );
         if (requestedFrameRate == RoundVideoSession.FrameRate.FPS_30 || force30Fps) {
-            Range<Integer> range = findBestFpsRange(ranges, 30);
+            Range<Integer> range = findBestFpsRange(lowLightBoost, ranges, 30);
             diagnostics.log("fps selection: id=" + id
                     + ", requested=" + requestedFrameRate.getValue()
                     + ", mode=REGULAR, range=" + range
@@ -2351,7 +2353,7 @@ final class RoundVideoCameraController {
             );
         }
         final int targetFps = requestedFrameRate.getValue();
-        Range<Integer> normalRange = findBestFpsRange(ranges, targetFps);
+        Range<Integer> normalRange = findBestFpsRange(lowLightBoost, ranges, targetFps);
         if (normalRange != null) {
             Size[] fastSizes = filterSizesForFrameRate(map, sizes, targetFps);
             try {
@@ -2381,7 +2383,7 @@ final class RoundVideoCameraController {
                     + Arrays.toString(ranges));
         }
 
-        Range<Integer> fallbackRange = findBestFpsRange(ranges, 30);
+        Range<Integer> fallbackRange = findBestFpsRange(lowLightBoost, ranges, 30);
         diagnostics.log("fps selection: id=" + id
                 + ", requested=" + targetFps
                 + ", fallback=30, range=" + fallbackRange);
@@ -2445,7 +2447,7 @@ final class RoundVideoCameraController {
         Range<Integer>[] ranges = characteristics == null
                 ? null
                 : characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
-        activeFpsRange = findBestFpsRange(ranges, 30);
+        activeFpsRange = findBestFpsRange(lowLightBoost, ranges, 30);
         recordingSize = pair.recording;
         sourceCropSize = pair.cropSize;
         activeCameraResolution = pair.cameraResolution;
@@ -2487,11 +2489,15 @@ final class RoundVideoCameraController {
      */
     @Nullable
     private static Range<Integer> findBestFpsRange(
+            boolean allowSlowdown,
             @Nullable Range<Integer>[] ranges,
             int targetFps
     ) {
         if (ranges == null) return null;
-        int minimumFps = targetFps > 30 ? targetFps / 2 : 1;
+        // A range such as [10, 30] lets auto exposure drop to 10 fps with long shutter times in
+        // dim light: brighter, but choppy and smeared. Without slowdown only a range pinned to
+        // the target qualifies, so the frame rate holds and the sensor gain rises instead.
+        int minimumFps = !allowSlowdown ? targetFps : targetFps > 30 ? targetFps / 2 : 1;
         Range<Integer> variable = null;
         Range<Integer> narrowest = null;
         for (Range<Integer> range : ranges) {
@@ -2876,6 +2882,11 @@ final class RoundVideoCameraController {
     ) {
         if (cameraResolution == RoundVideoSession.CameraResolution.LOW) {
             return outputResolution.getSize();
+        }
+        if (outputResolution == RoundVideoSession.OutputResolution.P640) {
+            // Twice the output would need a 1280 crop, which no 4:3 or square stream offers
+            // without giving up field of view. 1080 and 960 keep the whole sensor height.
+            return cameraResolution == RoundVideoSession.CameraResolution.HIGH ? 1080 : 960;
         }
         if (outputResolution == RoundVideoSession.OutputResolution.P480) {
             return cameraResolution == RoundVideoSession.CameraResolution.HIGH ? 960 : 720;
