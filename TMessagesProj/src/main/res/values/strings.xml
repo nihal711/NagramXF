@@ -11587,7 +11587,7 @@
     <string name="RoundVideoWarmthSlight">Slightly warmer</string>
     <string name="RoundVideoWarmthWarmer">Warmer</string>
     <string name="RoundVideoWarmthWarmest">Warmest</string>
-    <string name="RoundVideoLookInfo">Shadows brightens the dark parts of the picture for a softer, flatter look; higher levels show more grain in dim rooms. Color tones down strong colors, which makes skin look less red. Warmth moves the whole picture from blue towards yellow. None of them changes the frame rate.</string>
+    <string name="RoundVideoLookInfo">Shadows brightens the dark and middle tones of the picture for a softer, flatter look, and keeps black and white where they are; higher levels show more grain in dim rooms. Color tones down strong colors, which makes skin look less red. Warmth moves the whole picture from blue towards yellow. None of them changes the frame rate.</string>
     <string name="RoundVideoFraming">Front camera framing</string>
     <string name="RoundVideoFramingWide">Wide</string>
     <string name="RoundVideoFramingCloser">Closer (1.2×)</string>

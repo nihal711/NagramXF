@@ -99,14 +99,14 @@ public final class RoundVideoSession {
         }
     }
 
-    /** How far the dark parts of a video message are brightened. */
+    /** How far the dark and middle tones of a video message are brightened. */
     public enum Shadows {
         /** The camera's own contrast. */
         NORMAL(0f),
-        /** Dark areas up to half as bright again. */
-        LIFTED(0.5f),
-        /** Dark areas up to twice as bright. */
-        LIFTED_MORE(1f);
+        /** About half of {@link #LIFTED_MORE}. */
+        LIFTED(0.75f),
+        /** Dark tones about twice as bright, middle tones about half as bright again. */
+        LIFTED_MORE(1.5f);
 
         private final float lift;
 
@@ -114,7 +114,7 @@ public final class RoundVideoSession {
             this.lift = lift;
         }
 
-        /** Returns the extra gain black receives; it fades to nothing towards white. */
+        /** Returns the strength of the tone curve, see RoundVideoOverlayRenderer#gradeFunction. */
         public float getLift() {
             return lift;
         }
