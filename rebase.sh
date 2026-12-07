@@ -30,17 +30,25 @@ elif ! git cat-file -e "$target^{commit}" 2>/dev/null || ! git merge-base --is-a
   target=$tip
 fi
 
-base=$(git merge-base HEAD "$tip")
-patches=$(git rev-list --count "$base..HEAD")
-if [ "$patches" -lt 1 ] || [ "$patches" -gt "$MAX_PATCHES" ]; then
-  echo "::error::Expected 1 to $MAX_PATCHES patch commits on top of upstream, found $patches. Upstream history may have been rewritten."
+# The patch commits are the run of our own commits at the top of the branch; whatever sits
+# below them is the upstream commit they were written on. Looking for that commit this way,
+# instead of asking git for the common ancestor, also works when upstream replaces commits
+# it already published: the old upstream commit is then simply left behind.
+base=""
+patches=0
+for commit in $(git rev-list --first-parent --max-count=$((MAX_PATCHES + 1)) HEAD); do
+  if [ "$(git log -1 --format=%ae "$commit")" != "$PATCH_AUTHOR" ]; then
+    base=$commit
+    break
+  fi
+  patches=$((patches + 1))
+done
+if [ -z "$base" ] || [ "$patches" -lt 1 ]; then
+  echo "::error::Expected 1 to $MAX_PATCHES patch commits by $PATCH_AUTHOR on top of upstream, found $patches."
   exit 1
 fi
-foreign=$(git log --format='%h %ae' "$base..HEAD" | grep -v -F " $PATCH_AUTHOR" || true)
-if [ -n "$foreign" ]; then
-  echo "::error::Commits that are not ours sit between upstream and the patch branch. Upstream history may have been rewritten:"
-  echo "$foreign"
-  exit 1
+if ! git merge-base --is-ancestor "$base" "$tip"; then
+  echo "::warning::Upstream rewrote its history: $(git rev-parse --short "$base") is not part of $UPSTREAM_BRANCH any more. Moving the $patches patch commits onto the current upstream."
 fi
 
 rebased=false
