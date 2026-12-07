@@ -30,30 +30,36 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BIT_RATE = 96_000;
     /**
-     * Three filters in series, each as {b0, b1, b2, a1, a2}, that move the tone of the
-     * camcorder microphone path towards an iPhone's: more body below 120 Hz (+5 dB), less
-     * presence around 3 kHz (-6 dB) and more air above 6 kHz (+4.5 dB). Fitted to the spectrum
-     * of the same voice recorded on both phones side by side and applied at three quarters of
-     * the measured difference, because one clip is not much to go by.
+     * Five filters in series, each as {b0, b1, b2, a1, a2}, that give the camcorder microphone
+     * path the tone of an iPhone's video message: no rumble below 77 Hz, less boxiness around
+     * 300 Hz (-6 dB, wide), a little more around 860 Hz (+3 dB), less presence around 3 kHz
+     * (-6 dB, wide) and more air above 6.5 kHz (+3 dB). Fitted to the same words recorded on
+     * both phones at the same moment, side by side; after them the two spectra agree within
+     * 2 dB per third octave.
      */
     private static final double[][] AUDIO_TONE = {
-            {1.0033451, -1.9809972, 0.9779769, -1.9810708, 0.9812483},
-            {0.8874977, -1.4324511, 0.6614222, -1.4324511, 0.5489199},
-            {1.4636956, -1.5420075, 0.5490234, -0.8233522, 0.2940637},
+            {0.9928788, -1.9857576, 0.9928788, -1.9857069, 0.9858084},
+            {0.9833515, -1.9316973, 0.9498959, -1.9316973, 0.9332474},
+            {1.0067090, -1.9567883, 0.9625363, -1.9567883, 0.9692453},
+            {0.8396691, -1.2424192, 0.5174809, -1.2424192, 0.3571501},
+            {1.2944349, -1.2228493, 0.4323394, -0.7762481, 0.2801730},
     };
     /**
-     * Level the peaks of speech are brought to, about 16 dB under full scale. With it a voice
-     * came out as loud as in an iPhone's video message recorded next to this phone; the
-     * camcorder microphone path alone recorded the same voice several dB hotter.
+     * Level of the sound at which the gain is 1. An iPhone follows the loudness of a voice
+     * only half way: against this microphone its gain fell by about 1 dB for every 2 dB the
+     * voice got louder, and that is the rule used here, gain = sqrt(this / level).
      */
-    private static final float AUDIO_TARGET_LEVEL = 4_900f;
-    /** A quiet room is raised by no more than 6 dB, so its hiss stays where it was. */
-    private static final float AUDIO_MAXIMUM_GAIN = 2f;
-    private static final float AUDIO_MINIMUM_GAIN = 0.1f;
-    /** No sample leaves louder than this, about 7 dB under full scale. */
-    private static final float AUDIO_PEAK_LIMIT = 14_700f;
-    /** Per sample: how fast the measured level rises with the sound, about 5 ms. */
-    private static final float AUDIO_LEVEL_ATTACK = coefficient(0.005f);
+    private static final float AUDIO_REFERENCE_LEVEL = 6_250f;
+    /** A quiet room is raised by no more than 9.5 dB, a shout lowered by no more than 6 dB. */
+    private static final float AUDIO_MAXIMUM_GAIN = 3f;
+    private static final float AUDIO_MINIMUM_GAIN = 0.5f;
+    /** No sample leaves louder than this, just under full scale. */
+    private static final float AUDIO_PEAK_LIMIT = 30_000f;
+    /**
+     * Per sample: how fast the measured level rises with the sound, about 50 ms, so a voice
+     * moves it and a click or a clap hardly does.
+     */
+    private static final float AUDIO_LEVEL_ATTACK = coefficient(0.05f);
     /** Per sample: how slowly it falls again, about 4 s, so pauses between words do not count. */
     private static final float AUDIO_LEVEL_RELEASE = coefficient(4f);
     /** Per sample: the gain is turned down within about 10 ms and back up over about 0.5 s. */
@@ -88,7 +94,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private MediaCodec audioCodec;
     private AudioRecord audioRecord;
     /** Measured level and current gain of {@link #levelAudio}. Audio thread only. */
-    private float audioLevel = AUDIO_TARGET_LEVEL;
+    private float audioLevel = AUDIO_REFERENCE_LEVEL;
     private float audioGain = 1f;
     /** Memory of the {@link #AUDIO_TONE} filters, two values each. Audio thread only. */
     private final double[][] audioToneState = new double[AUDIO_TONE.length][2];
@@ -380,11 +386,10 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
      * Voices and levels the samples just read, which start at the buffer's position.
      *
      * <p>First the tone filters, see {@link #AUDIO_TONE}. Then an automatic level control: the
-     * level of the sound is followed quickly upwards and slowly downwards, and the gain is
-     * whatever brings that level to {@link #AUDIO_TARGET_LEVEL}, within limits, so a voice ends
-     * up equally loud whether it was recorded hot or faint, and silence is not turned up into
-     * hiss. A sudden loud sound that the gain has not caught up with yet is held at
-     * {@link #AUDIO_PEAK_LIMIT} by turning the gain down at once.
+     * level of the sound is followed upwards within a syllable and downwards slowly, and the
+     * gain makes up half of its distance from {@link #AUDIO_REFERENCE_LEVEL}, within limits, so
+     * a loud voice is turned down a little and a faint one up a little, as an iPhone does. A
+     * sudden loud sound is held at {@link #AUDIO_PEAK_LIMIT} by turning the gain down at once.
      */
     private void levelAudio(@NonNull ByteBuffer buffer, int frames) {
         ShortBuffer samples = buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer();
@@ -404,7 +409,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
             float magnitude = Math.abs(sample);
             level += (magnitude - level)
                     * (magnitude > level ? AUDIO_LEVEL_ATTACK : AUDIO_LEVEL_RELEASE);
-            float wanted = AUDIO_TARGET_LEVEL / Math.max(level, 1f);
+            float wanted = (float) Math.sqrt(AUDIO_REFERENCE_LEVEL / Math.max(level, 1f));
             if (wanted > AUDIO_MAXIMUM_GAIN) {
                 wanted = AUDIO_MAXIMUM_GAIN;
             } else if (wanted < AUDIO_MINIMUM_GAIN) {
