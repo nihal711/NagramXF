@@ -11,6 +11,7 @@ import androidx.annotation.NonNull;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.Components.RLottieNative;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -60,6 +61,9 @@ final class RoundVideoOverlayRenderer {
     private static WatermarkAtlas cachedWatermark360;
     private static WatermarkAtlas cachedWatermark480;
 
+    /** Replaced in the shaders that read the camera by the function built in {@link #gradeFunction}. */
+    private static final String GRADE_PLACEHOLDER = "//grade\n";
+
     private static final String TEXTURE_VERTEX_SHADER =
             "attribute vec4 aPosition;\n" +
             "attribute vec4 aTextureCoord;\n" +
@@ -86,8 +90,9 @@ final class RoundVideoOverlayRenderer {
             "uniform samplerExternalOES sTexture;\n" +
             "uniform sampler2D bTexture;\n" +
             "uniform sampler2D mTexture;\n" +
+            GRADE_PLACEHOLDER +
             "void main() {\n" +
-            "    vec3 sharp = texture2D(sTexture, vTextureCoord).rgb;\n" +
+            "    vec3 sharp = grade(texture2D(sTexture, vTextureCoord).rgb);\n" +
             "    vec3 blurred = texture2D(bTexture, vScreenTextureCoord).rgb * 0.25;\n" +
             "    float mask = texture2D(mTexture, vScreenTextureCoord).a;\n" +
             "    gl_FragColor = vec4(mix(blurred, sharp, mask), 1.0);\n" +
@@ -110,8 +115,9 @@ final class RoundVideoOverlayRenderer {
             "precision mediump float;\n" +
             "varying vec2 vTextureCoord;\n" +
             "uniform samplerExternalOES sTexture;\n" +
+            GRADE_PLACEHOLDER +
             "void main() {\n" +
-            "    gl_FragColor = texture2D(sTexture, vTextureCoord);\n" +
+            "    gl_FragColor = vec4(grade(texture2D(sTexture, vTextureCoord).rgb), 1.0);\n" +
             "}\n";
 
     private static final String COPY_FRAGMENT_SHADER =
@@ -132,6 +138,7 @@ final class RoundVideoOverlayRenderer {
             "uniform vec2 sampleStepX;\n" +
             "uniform vec2 sampleStepY;\n" +
             "uniform float historyWeight;\n" +
+            GRADE_PLACEHOLDER +
             "void main() {\n" +
             "    vec3 current = texture2D(sTexture, vTextureCoord).rgb * 0.25;\n" +
             "    current += (texture2D(sTexture, vTextureCoord + sampleStepX).rgb\n" +
@@ -142,6 +149,7 @@ final class RoundVideoOverlayRenderer {
             "            + texture2D(sTexture, vTextureCoord + sampleStepX - sampleStepY).rgb\n" +
             "            + texture2D(sTexture, vTextureCoord - sampleStepX + sampleStepY).rgb\n" +
             "            + texture2D(sTexture, vTextureCoord - sampleStepX - sampleStepY).rgb) * 0.0625;\n" +
+            "    current = grade(current);\n" +
             "    vec3 history = texture2D(hTexture, vScreenTextureCoord).rgb;\n" +
             "    float difference = dot(abs(current - history), vec3(0.333333));\n" +
             "    float motion = smoothstep(0.035, 0.18, difference);\n" +
@@ -288,13 +296,21 @@ final class RoundVideoOverlayRenderer {
         this.sourceCropSize = sourceCropSize;
         this.compositionEnabled = compositionEnabled;
         explicitTextureLod = supportsExplicitTextureLod();
-        cameraProgram = new CameraProgram(CAMERA_FRAGMENT_SHADER);
+        String grade = gradeFunction(
+                SharedSettings.roundVideoShadows.get().getLift(),
+                SharedSettings.roundVideoColorStrength.get().getSaturation()
+        );
+        cameraProgram = new CameraProgram(CAMERA_FRAGMENT_SHADER.replace(GRADE_PLACEHOLDER, grade));
         copyProgram = new Program(
                 TEXTURE_VERTEX_SHADER,
                 COPY_FRAGMENT_SHADER
         );
-        temporalProgram = compositionEnabled ? new TemporalProgram() : null;
-        mixProgram = compositionEnabled ? new MixProgram() : null;
+        temporalProgram = compositionEnabled
+                ? new TemporalProgram(TEMPORAL_FRAGMENT_SHADER.replace(GRADE_PLACEHOLDER, grade))
+                : null;
+        mixProgram = compositionEnabled
+                ? new MixProgram(MIX_FRAGMENT_SHADER.replace(GRADE_PLACEHOLDER, grade))
+                : null;
         transitionProgram = new TransitionProgram(
                 compositionEnabled,
                 explicitTextureLod
@@ -1225,6 +1241,37 @@ final class RoundVideoOverlayRenderer {
         buffer[offset + 1] = y;
     }
 
+    /**
+     * GLSL for the Shadows and Color settings, applied to every pixel read from the camera so
+     * the preview and the recording match. Shadows multiplies a pixel by a gain that is largest
+     * at black and fades with the cube of the distance from white, which brightens dark areas
+     * and leaves highlights where they were; scaling the three channels together keeps the hue.
+     * Color then moves each pixel towards its own grey. With both settings off the function
+     * returns its input, so the shaders are the ones the recorder always had.
+     */
+    private static String gradeFunction(float shadowLift, float saturation) {
+        StringBuilder function = new StringBuilder(512);
+        function.append("vec3 grade(vec3 color) {\n");
+        boolean lift = shadowLift > 0f;
+        boolean soften = saturation < 1f;
+        if (lift || soften) {
+            function.append("    const vec3 weights = vec3(0.299, 0.587, 0.114);\n");
+        }
+        if (lift) {
+            function.append("    float dark = 1.0 - dot(color, weights);\n")
+                    .append("    color = min(color * (1.0 + ")
+                    .append(Float.toString(shadowLift))
+                    .append(" * dark * dark * dark), vec3(1.0));\n");
+        }
+        if (soften) {
+            function.append("    color = mix(vec3(dot(color, weights)), color, ")
+                    .append(Float.toString(saturation))
+                    .append(");\n");
+        }
+        function.append("    return color;\n}\n");
+        return function.toString();
+    }
+
     private static String createGaussianBlurFragmentShader(int radius, float sigma) {
         double weightSum = 0.0;
         for (int i = -radius; i <= radius; i++) {
@@ -1319,8 +1366,8 @@ final class RoundVideoOverlayRenderer {
         final int sampleStepYHandle;
         final int historyWeightHandle;
 
-        TemporalProgram() {
-            super(TEMPORAL_FRAGMENT_SHADER);
+        TemporalProgram(String fragmentShaderSource) {
+            super(fragmentShaderSource);
             historyTextureHandle = GLES20.glGetUniformLocation(program, "hTexture");
             sampleStepXHandle = GLES20.glGetUniformLocation(program, "sampleStepX");
             sampleStepYHandle = GLES20.glGetUniformLocation(program, "sampleStepY");
@@ -1334,8 +1381,8 @@ final class RoundVideoOverlayRenderer {
         final int blurredTextureHandle;
         final int maskTextureHandle;
 
-        MixProgram() {
-            super(MIX_FRAGMENT_SHADER);
+        MixProgram(String fragmentShaderSource) {
+            super(fragmentShaderSource);
             blurredTextureHandle = GLES20.glGetUniformLocation(program, "bTexture");
             maskTextureHandle = GLES20.glGetUniformLocation(program, "mTexture");
             GLES20.glUseProgram(program);

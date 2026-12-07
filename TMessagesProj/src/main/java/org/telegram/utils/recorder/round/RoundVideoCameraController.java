@@ -220,6 +220,8 @@ final class RoundVideoCameraController {
             new RoundVideoLowLightGovernor(lowLightMode);
     private final float exposureBoost =
             org.telegram.utils.settings.SharedSettings.roundVideoBrightness.get().getExposureValue();
+    private final float frontFramingZoom =
+            org.telegram.utils.settings.SharedSettings.roundVideoFraming.get().getZoom();
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -707,7 +709,7 @@ final class RoundVideoCameraController {
             } else if (glProcessor != null) {
                 glProcessor.updateInputConfiguration(
                         recordingSize,
-                        sourceCropSize,
+                        framedCropSize(sourceCropSize, selectedFacing),
                         isCameraTimestampRealtime()
                 );
                 if (!dualActiveMode && activeInputSecondary) {
@@ -780,7 +782,7 @@ final class RoundVideoCameraController {
                 previewSurface,
                 dualActiveMode,
                 outputSize,
-                sourceCropSize,
+                framedCropSize(sourceCropSize, selectedFacing),
                 isCameraTimestampRealtime(),
                 compositionEnabled,
                 diagnostics,
@@ -806,7 +808,7 @@ final class RoundVideoCameraController {
             }
             glProcessor.configureSecondaryInput(
                     secondarySelection.recordingSize,
-                    secondarySelection.sourceCropSize,
+                    framedCropSize(secondarySelection.sourceCropSize, secondarySelection.facing),
                     isCameraTimestampRealtime(secondarySelection.characteristics)
             );
             secondaryRecordingSurface = glProcessor.getSecondaryCameraSurface();
@@ -2011,6 +2013,19 @@ final class RoundVideoCameraController {
             diagnostics.log("exposure compensation: steps=" + steps + ", step=" + step
                     + ", range=" + range + ", requestedEv=" + exposureBoost);
         }
+    }
+
+    /**
+     * The square the GL processor cuts out of a camera's stream. The Framing setting narrows it
+     * for the front camera, which shows the face larger. Cropping here instead of zooming the
+     * camera works while both cameras stream, and costs no detail as long as the narrowed square
+     * is still larger than the output.
+     */
+    private int framedCropSize(int cropSize, @Nullable RoundVideoSession.CameraFacing facing) {
+        if (facing != RoundVideoSession.CameraFacing.FRONT || frontFramingZoom <= 1f) {
+            return cropSize;
+        }
+        return Math.max(1, Math.round(cropSize / frontFramingZoom));
     }
 
     private void applyZoom(@NonNull CaptureRequest.Builder builder) {
