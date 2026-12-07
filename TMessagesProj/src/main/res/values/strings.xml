@@ -11568,6 +11568,12 @@
     <string name="RoundVideoLowLightBrighter">Brighter (15 FPS or more)</string>
     <string name="RoundVideoLowLightBrightest">Brightest (camera decides)</string>
     <string name="RoundVideoLowLightInfo">Low light sets how far the camera may slow down in dim scenes when recording at 30 FPS. A slower frame rate gives a brighter, cleaner picture but less smooth motion. In good light every level records at 30 FPS.</string>
+    <string name="RoundVideoBrightness">Brightness</string>
+    <string name="RoundVideoBrightnessNormal">Normal</string>
+    <string name="RoundVideoBrightnessSlight">Slightly brighter</string>
+    <string name="RoundVideoBrightnessBrighter">Brighter</string>
+    <string name="RoundVideoBrightnessBrightest">Brightest</string>
+    <string name="RoundVideoBrightnessInfo">Brightness exposes the picture above what the camera would choose. The frame rate stays within the low light setting; higher levels add grain in dim scenes and can wash out bright backgrounds.</string>
     <string name="RoundVideoInstantSwitch">Instant camera switch</string>
     <string name="RoundVideoInstantSwitchInfo">Instant camera switch keeps both cameras running while recording. Switching is immediate but uses more power.</string>
     <string name="RoundVideoBitrateInfo">Video bitrate is where each message starts. Telegram only keeps a video message round while its file is small, so longer messages ease down to about 0.8 Mbps to stay under that limit.</string>

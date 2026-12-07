@@ -32,6 +32,10 @@ public final class SharedSettings {
     public static final EnumSetting<RoundVideoSession.LowLight> roundVideoLowLight =
         EnumSetting.of("round_video_low_light", RoundVideoSession.LowLight.SMOOTHEST);
 
+    /** Exposes video messages a little brighter than the camera would on its own. */
+    public static final EnumSetting<RoundVideoSession.Brightness> roundVideoBrightness =
+        EnumSetting.of("round_video_brightness", RoundVideoSession.Brightness.SLIGHT);
+
     /** Keeps the other camera streaming while recording so switching cameras is instant. */
     public static final BooleanSetting roundVideoInstantSwitch =
         BooleanSetting.of("round_video_instant_switch", true);

@@ -21,6 +21,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.util.Range;
+import android.util.Rational;
 import android.util.Size;
 import android.view.Display;
 import android.view.Surface;
@@ -217,6 +218,8 @@ final class RoundVideoCameraController {
     private final boolean lowLightBoost = lowLightMode != RoundVideoSession.LowLight.SMOOTHEST;
     private final RoundVideoLowLightGovernor lowLightGovernor =
             new RoundVideoLowLightGovernor(lowLightMode);
+    private final float exposureBoost =
+            org.telegram.utils.settings.SharedSettings.roundVideoBrightness.get().getExposureValue();
     private int encoderFrameRate;
     private CameraSelection frontSelection;
     private CameraSelection backSelection;
@@ -1744,6 +1747,8 @@ final class RoundVideoCameraController {
         );
         setContinuousVideoAf(builder, selection.characteristics);
         applyVideoStabilization(builder, selection.characteristics);
+        // Applied to the standby camera as well, so switching cameras does not change brightness.
+        applyExposureBoost(builder, selection.characteristics, logConfiguration);
         if (selection.fpsRange != null) {
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);
             if (logConfiguration) {
@@ -1981,6 +1986,31 @@ final class RoundVideoCameraController {
         previewTimestampFirstNs = 0L;
         previewTimestampLastNs = 0L;
         previewTimestampNonMonotonic = 0L;
+    }
+
+    /**
+     * Asks auto exposure for a brighter picture. The camera gets there with sensor gain or a
+     * longer shutter time inside the allowed frame rate range, so the frame rate is not affected
+     * beyond what the low light setting already permits.
+     */
+    private void applyExposureBoost(
+            @NonNull CaptureRequest.Builder builder,
+            @NonNull CameraCharacteristics cameraCharacteristics,
+            boolean logConfiguration
+    ) {
+        if (exposureBoost <= 0f) return;
+        Range<Integer> range = cameraCharacteristics.get(
+                CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE
+        );
+        Rational step = cameraCharacteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+        if (range == null || step == null || step.floatValue() <= 0f || range.getUpper() <= 0) return;
+        // At least one step: a camera with coarse steps should still brighten a little.
+        int steps = Math.min(range.getUpper(), Math.max(1, Math.round(exposureBoost / step.floatValue())));
+        builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, steps);
+        if (logConfiguration) {
+            diagnostics.log("exposure compensation: steps=" + steps + ", step=" + step
+                    + ", range=" + range + ", requestedEv=" + exposureBoost);
+        }
     }
 
     private void applyZoom(@NonNull CaptureRequest.Builder builder) {
