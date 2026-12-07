@@ -6131,17 +6131,7 @@ public class NotificationsController extends BaseController implements Notificat
             wearNotificationsIds.put(dialogId, internalId);
         }
 
-        if (useSummaryNotification) {
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("show summary with id " + notificationId);
-            }
-            try {
-                notificationManager.notify(notificationId, mainNotification);
-            } catch (SecurityException e) {
-                FileLog.e(e);
-                resetNotificationSound(notificationBuilder, lastDialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType);
-            }
-        } else {
+        if (!useSummaryNotification) {
             if (openedInBubbleDialogs.isEmpty()) {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("cancel summary with id " + notificationId);
@@ -6177,6 +6167,22 @@ public class NotificationsController extends BaseController implements Notificat
             holder.call();
             if (!unsupportedNotificationShortcut() && !ids.isEmpty()) {
                 ShortcutManagerCompat.removeDynamicShortcuts(ApplicationLoader.applicationContext, ids);
+            }
+        }
+
+        // The summary is the notification that makes the sound, and the system hands its pop-up
+        // to one of the chats in the group. Posted before the chats, as it used to be, the only
+        // chat the system could pick was one from an earlier message, so a new message popped
+        // up an old one. Post it last, when the new message's notification already exists.
+        if (useSummaryNotification) {
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("show summary with id " + notificationId);
+            }
+            try {
+                notificationManager.notify(notificationId, mainNotification);
+            } catch (SecurityException e) {
+                FileLog.e(e);
+                resetNotificationSound(notificationBuilder, lastDialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType);
             }
         }
     }
