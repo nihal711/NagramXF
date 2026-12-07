@@ -709,7 +709,7 @@ final class RoundVideoCameraController {
             } else if (glProcessor != null) {
                 glProcessor.updateInputConfiguration(
                         recordingSize,
-                        framedCropSize(sourceCropSize, selectedFacing),
+                        framedCropSize(recordingSize, sourceCropSize, characteristics),
                         isCameraTimestampRealtime()
                 );
                 if (!dualActiveMode && activeInputSecondary) {
@@ -782,7 +782,7 @@ final class RoundVideoCameraController {
                 previewSurface,
                 dualActiveMode,
                 outputSize,
-                framedCropSize(sourceCropSize, selectedFacing),
+                framedCropSize(recordingSize, sourceCropSize, characteristics),
                 isCameraTimestampRealtime(),
                 compositionEnabled,
                 diagnostics,
@@ -808,7 +808,11 @@ final class RoundVideoCameraController {
             }
             glProcessor.configureSecondaryInput(
                     secondarySelection.recordingSize,
-                    framedCropSize(secondarySelection.sourceCropSize, secondarySelection.facing),
+                    framedCropSize(
+                            secondarySelection.recordingSize,
+                            secondarySelection.sourceCropSize,
+                            secondarySelection.characteristics
+                    ),
                     isCameraTimestampRealtime(secondarySelection.characteristics)
             );
             secondaryRecordingSurface = glProcessor.getSecondaryCameraSurface();
@@ -2070,16 +2074,42 @@ final class RoundVideoCameraController {
     }
 
     /**
+     * The share of the sensor's short side the picture should show: all of it, or less on the
+     * front camera when the Framing setting asks for a closer view.
+     */
+    private float wantedFieldCoverage(@Nullable CameraCharacteristics cameraCharacteristics) {
+        Integer facing = cameraCharacteristics == null
+                ? null
+                : cameraCharacteristics.get(CameraCharacteristics.LENS_FACING);
+        if (facing == null
+                || facing != CameraCharacteristics.LENS_FACING_FRONT
+                || frontFramingZoom <= 1f) {
+            return 1f;
+        }
+        return 1f / frontFramingZoom;
+    }
+
+    /**
      * The square the GL processor cuts out of a camera's stream. The Framing setting narrows it
      * for the front camera, which shows the face larger. Cropping here instead of zooming the
      * camera works while both cameras stream, and costs no detail as long as the narrowed square
-     * is still larger than the output.
+     * is still larger than the output. A stream that is wider than the sensor already shows
+     * less of it, see {@link #chooseTierPair}, so only the remaining difference is cropped.
      */
-    private int framedCropSize(int cropSize, @Nullable RoundVideoSession.CameraFacing facing) {
-        if (facing != RoundVideoSession.CameraFacing.FRONT || frontFramingZoom <= 1f) {
-            return cropSize;
-        }
-        return Math.max(1, Math.round(cropSize / frontFramingZoom));
+    private int framedCropSize(
+            @Nullable Size stream,
+            int cropSize,
+            @Nullable CameraCharacteristics cameraCharacteristics
+    ) {
+        float wanted = wantedFieldCoverage(cameraCharacteristics);
+        if (wanted >= 1f || stream == null) return cropSize;
+        float coverage = squareFieldCoverage(
+                stream,
+                cropSize,
+                sensorAspectRatio(cameraCharacteristics)
+        );
+        if (coverage <= wanted) return cropSize;
+        return Math.max(1, Math.round(cropSize * wanted / coverage));
     }
 
     private void applyZoom(@NonNull CaptureRequest.Builder builder) {
@@ -2167,6 +2197,7 @@ final class RoundVideoCameraController {
                 OutputPair regularPair = chooseOutputPair(
                         candidateSizes,
                         sensorAspectRatio(candidate),
+                        wantedFieldCoverage(candidate),
                         outputResolution,
                         requestedCameraResolution
                 );
@@ -2427,6 +2458,7 @@ final class RoundVideoCameraController {
                 OutputPair regularPair = chooseOutputPair(
                         sizes,
                         sensorAspectRatio(candidate),
+                        wantedFieldCoverage(candidate),
                         outputResolution,
                         requestedCameraResolution
                 );
@@ -2559,6 +2591,7 @@ final class RoundVideoCameraController {
                 OutputPair pair = chooseOutputPair(
                         fastSizes,
                         sensorAspectRatio(cameraCharacteristics),
+                        wantedFieldCoverage(cameraCharacteristics),
                         outputResolution,
                         requestedCameraResolution
                 );
@@ -2949,18 +2982,30 @@ final class RoundVideoCameraController {
                 : (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000L;
     }
 
+    /** Streams whose field coverage differs by less than this count as showing the same. */
+    private static final float FIELD_COVERAGE_TOLERANCE = 0.005f;
+    /** The widest stream shape picked for its narrower view, a little over 16:9. */
+    private static final float MAXIMUM_FRAMING_STREAM_ASPECT = 1.8f;
+
     /**
      * Picks the single camera stream the GL processor crops the square from. Within a tier every
-     * size whose short side fits the crop is a candidate; the one whose centre square keeps the
-     * widest field of view wins. A stream wider than the sensor (16:9 off a 4:3 sensor) loses
-     * rows top and bottom, and a short side above the crop loses the oversize, so a 4:3 or square
-     * stream whose short side equals the crop keeps the whole sensor height, like the old
-     * recorder did. Ties go to the smaller stream.
+     * size whose short side fits the crop is a candidate. A stream wider than the sensor (16:9
+     * off a 4:3 sensor) loses rows top and bottom, and a short side above the crop loses the
+     * oversize, so a 4:3 or square stream whose short side equals the crop keeps the whole sensor
+     * height, like the old recorder did.
+     *
+     * <p>The stream that shows the least while still showing {@code wantedCoverage} of the
+     * sensor wins, so that as little as possible of it is thrown away afterwards; when the
+     * whole sensor is wanted that is the widest view. Ties go to the smaller stream. Taking a
+     * 16:9 stream for a closer front camera framing matters beyond sharpness: on the phone this
+     * was tuned on, the front sensor's full 4:3 mode runs about 3% slow, 28.5 to 29 frames a
+     * second, and its 16:9 mode runs at a true 30.
      */
     @NonNull
     private static OutputPair chooseOutputPair(
             @NonNull Size[] sizes,
             float sensorAspectRatio,
+            float wantedCoverage,
             @NonNull RoundVideoSession.OutputResolution outputResolution,
             @NonNull RoundVideoSession.CameraResolution requestedResolution
     ) {
@@ -2968,6 +3013,7 @@ final class RoundVideoCameraController {
         OutputPair preferred = chooseTierPair(
                 sizes,
                 sensorAspectRatio,
+                wantedCoverage,
                 preferredCrop,
                 requestedResolution
         );
@@ -2978,6 +3024,7 @@ final class RoundVideoCameraController {
             OutputPair mediumFallback = chooseTierPair(
                     sizes,
                     sensorAspectRatio,
+                    wantedCoverage,
                     480,
                     RoundVideoSession.CameraResolution.MEDIUM
             );
@@ -2989,6 +3036,7 @@ final class RoundVideoCameraController {
             OutputPair low = chooseTierPair(
                     sizes,
                     sensorAspectRatio,
+                    wantedCoverage,
                     lowCrop,
                     RoundVideoSession.CameraResolution.LOW
             );
@@ -3008,19 +3056,41 @@ final class RoundVideoCameraController {
     private static OutputPair chooseTierPair(
             @NonNull Size[] sizes,
             float sensorAspectRatio,
+            float wantedCoverage,
             int cropSize,
             @NonNull RoundVideoSession.CameraResolution resolution
     ) {
         OutputPair best = null;
         float bestCoverage = 0f;
+        boolean bestEnough = false;
         for (Size recording : sizes) {
             if (!isValidTierSize(recording, cropSize)) continue;
             float coverage = squareFieldCoverage(recording, cropSize, sensorAspectRatio);
-            if (best == null
-                    || coverage > bestCoverage
-                    || coverage == bestCoverage && area(recording) < area(best.recording)) {
+            float aspect = Math.max(recording.getWidth(), recording.getHeight())
+                    / (float) shortSide(recording);
+            // Shapes wider than 16:9 come from sensor modes nobody measured, so they are only
+            // taken when nothing else is on offer.
+            boolean enough = coverage >= wantedCoverage - FIELD_COVERAGE_TOLERANCE
+                    && aspect <= Math.max(sensorAspectRatio, MAXIMUM_FRAMING_STREAM_ASPECT);
+            boolean same = Math.abs(coverage - bestCoverage) < FIELD_COVERAGE_TOLERANCE;
+            boolean better;
+            if (best == null) {
+                better = true;
+            } else if (enough != bestEnough) {
+                better = enough;
+            } else if (same) {
+                better = area(recording) < area(best.recording);
+            } else if (enough) {
+                // Both show enough: the one that shows less needs less cropping.
+                better = coverage < bestCoverage;
+            } else {
+                // Neither shows enough: the one that shows more.
+                better = coverage > bestCoverage;
+            }
+            if (better) {
                 best = new OutputPair(recording, resolution, cropSize);
                 bestCoverage = coverage;
+                bestEnough = enough;
             }
         }
         return best;
