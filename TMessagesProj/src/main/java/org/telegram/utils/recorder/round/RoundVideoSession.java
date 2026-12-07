@@ -101,29 +101,39 @@ public final class RoundVideoSession {
 
     /**
      * How bright the dark and middle tones of a video message are made. The recorder measures the
-     * camera picture while it records and brightens it only as far as the level's target needs,
-     * so a picture that is already bright enough is left alone.
+     * camera picture while it records and brightens it only as far as the level's targets need,
+     * so a picture that is already bright enough is left alone. Skin is what it goes by when
+     * there is enough of it in the picture, which is how an iPhone front camera behaves: across
+     * clips recorded side by side its skin tones stayed within a few percent of one brightness
+     * while the average of the whole picture moved by a third.
      */
     public enum Shadows {
         /** The camera's own exposure and contrast. */
-        NORMAL(0f, 0f),
+        NORMAL(0f, 0f, 0f),
         /** About half way to {@link #LIFTED_MORE}. */
-        LIFTED(0.37f, 0.7f),
-        /**
-         * The average brightness an iPhone front camera settles on, measured on clips recorded
-         * side by side with this recorder.
-         */
-        LIFTED_MORE(0.418f, 1.4f);
+        LIFTED(0.45f, 0.36f, 0.7f),
+        /** The brightness an iPhone front camera settles on, measured on those clips. */
+        LIFTED_MORE(0.488f, 0.39f, 1.4f);
 
+        private final float skinTargetLuma;
         private final float targetLuma;
         private final float maximumLift;
 
-        Shadows(float targetLuma, float maximumLift) {
+        Shadows(float skinTargetLuma, float targetLuma, float maximumLift) {
+            this.skinTargetLuma = skinTargetLuma;
             this.targetLuma = targetLuma;
             this.maximumLift = maximumLift;
         }
 
-        /** Returns the average brightness aimed for inside the circle, from 0 to 1. */
+        /** Returns the average brightness aimed for on skin, from 0 to 1. */
+        public float getSkinTargetLuma() {
+            return skinTargetLuma;
+        }
+
+        /**
+         * Returns the average brightness aimed for inside the circle when there is too little
+         * skin to go by, from 0 to 1.
+         */
         public float getTargetLuma() {
             return targetLuma;
         }
@@ -141,8 +151,8 @@ public final class RoundVideoSession {
     public enum ColorStrength {
         /** The camera's own colors. */
         NORMAL(1f),
-        SOFTER(0.93f),
-        SOFTEST(0.87f);
+        SOFTER(0.88f),
+        SOFTEST(0.77f);
 
         private final float saturation;
 
@@ -164,9 +174,9 @@ public final class RoundVideoSession {
     public enum Warmth {
         /** The camera's own white balance. */
         NORMAL(1f, 1f, 1f),
-        SLIGHT(0.989f, 1.01f, 0.979f),
-        WARMER(0.978f, 1.019f, 0.958f),
-        WARMEST(0.972f, 1.03f, 0.925f);
+        SLIGHT(0.993f, 1.007f, 0.981f),
+        WARMER(0.986f, 1.014f, 0.962f),
+        WARMEST(0.98f, 1.025f, 0.93f);
 
         private final float redGain;
         private final float greenGain;
