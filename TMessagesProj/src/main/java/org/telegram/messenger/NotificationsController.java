@@ -5331,6 +5331,19 @@ public class NotificationsController extends BaseController implements Notificat
             checkOtherNotificationsChannel();
         }
 
+        // With several chats unread, the summary used to make the sound and the system chose
+        // which chat to pop up for it. Some phones choose an older chat, so a new message popped
+        // up an old one. Let the chat that got the message alert by itself instead, exactly as it
+        // does when it is the only unread chat, and keep a muted copy of the summary for that.
+        final boolean alertOnNewestChat = useSummaryNotification && Build.VERSION.SDK_INT >= 26 && !isSilent;
+        Notification mutedSummaryNotification = null;
+        if (alertOnNewestChat) {
+            notificationBuilder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN);
+            mutedSummaryNotification = notificationBuilder.build();
+            notificationBuilder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL);
+        }
+        boolean newestChatAlerts = false;
+
         long selfUserId = getUserConfig().getClientUserId();
         boolean waitingForPasscode = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter;
         boolean hideNotificationContent = waitingForPasscode && !NaConfig.INSTANCE.getShowNotificationPreviewWhenLocked().Bool();
@@ -6047,9 +6060,10 @@ public class NotificationsController extends BaseController implements Notificat
                 FileLog.e(e);
             }
 
+            final boolean alertsItself = alertOnNewestChat && !newestChatAlerts && dialogId == lastDialogId && topicId == lastTopicId;
             if (useSummaryNotification) {
                 builder.setGroup(notificationGroup);
-                builder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
+                builder.setGroupAlertBehavior(alertsItself ? NotificationCompat.GROUP_ALERT_CHILDREN : NotificationCompat.GROUP_ALERT_SUMMARY);
             }
 
             TL_keyboard.KeyboardInlineButton copybutton = null;
@@ -6124,9 +6138,12 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             if (Build.VERSION.SDK_INT >= 26) {
-                setNotificationChannel(mainNotification, builder, useSummaryNotification);
+                setNotificationChannel(mainNotification, builder, useSummaryNotification && !alertsItself);
             }
-            FileLog.d("showExtraNotifications: holders.add " + dialogId);
+            if (alertsItself) {
+                newestChatAlerts = true;
+            }
+            FileLog.d("showExtraNotifications: holders.add " + dialogId + " alertsItself=" + alertsItself);
             holders.add(new NotificationHolder(internalId, dialogId, dialogKey.story, topicId, name, user, chat, builder));
             wearNotificationsIds.put(dialogId, internalId);
         }
@@ -6170,16 +6187,16 @@ public class NotificationsController extends BaseController implements Notificat
             }
         }
 
-        // The summary is the notification that makes the sound, and the system hands its pop-up
-        // to one of the chats in the group. Posted before the chats, as it used to be, the only
-        // chat the system could pick was one from an earlier message, so a new message popped
-        // up an old one. Post it last, when the new message's notification already exists.
+        // The summary is muted when the chat with the new message alerts by itself. Without
+        // such a chat (it was skipped above) the summary still makes the sound, and is posted
+        // last so the notification of the new message exists when the system looks for it.
         if (useSummaryNotification) {
+            final boolean muted = newestChatAlerts && mutedSummaryNotification != null;
             if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("show summary with id " + notificationId);
+                FileLog.d("show summary with id " + notificationId + " muted=" + muted);
             }
             try {
-                notificationManager.notify(notificationId, mainNotification);
+                notificationManager.notify(notificationId, muted ? mutedSummaryNotification : mainNotification);
             } catch (SecurityException e) {
                 FileLog.e(e);
                 resetNotificationSound(notificationBuilder, lastDialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType);
