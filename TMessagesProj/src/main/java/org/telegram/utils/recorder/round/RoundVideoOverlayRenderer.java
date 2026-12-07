@@ -1247,9 +1247,11 @@ final class RoundVideoOverlayRenderer {
     /**
      * GLSL for the Warmth, Shadows and Color settings, applied to every pixel read from the
      * camera so the preview and the recording match. Warmth scales red and blue against green,
-     * the way a white balance correction does. Shadows multiplies a pixel by a gain that is largest
-     * at black and fades with the cube of the distance from white, which brightens dark areas
-     * and leaves highlights where they were; scaling the three channels together keeps the hue.
+     * the way a white balance correction does. Shadows multiplies a pixel by a gain that depends on
+     * its brightness: none at black, so black stays black instead of turning into haze, the most
+     * for dark tones, less for middle tones and none at white, which flattens contrast without
+     * clipping highlights. The shape was fitted to a phone whose video messages the user wanted
+     * to match; scaling the three channels together keeps the hue.
      * Color then moves each pixel towards its own grey. With every setting off the function
      * returns its input, so the shaders are the ones the recorder always had.
      */
@@ -1274,10 +1276,11 @@ final class RoundVideoOverlayRenderer {
             function.append("    const vec3 weights = vec3(0.299, 0.587, 0.114);\n");
         }
         if (lift) {
-            function.append("    float dark = 1.0 - dot(color, weights);\n")
+            function.append("    float luma = dot(color, weights);\n")
+                    .append("    float dark = 1.0 - luma;\n")
                     .append("    color = min(color * (1.0 + ")
                     .append(Float.toString(shadowLift))
-                    .append(" * dark * dark * dark), vec3(1.0));\n");
+                    .append(" * dark * dark * luma / (luma + 0.05)), vec3(1.0));\n");
         }
         if (soften) {
             function.append("    color = mix(vec3(dot(color, weights)), color, ")
