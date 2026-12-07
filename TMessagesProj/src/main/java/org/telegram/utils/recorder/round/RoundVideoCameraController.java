@@ -1614,6 +1614,11 @@ final class RoundVideoCameraController {
     }
 
     /** Counts capture results until auto exposure reports that it has found its level. */
+    /** Results in a row that must agree before a flicker frequency is remembered. */
+    private static final int SCENE_FLICKER_RESULTS = 15;
+    private int sceneFlickerCandidate;
+    private int sceneFlickerResults;
+
     private void trackExposure(@NonNull TotalCaptureResult result) {
         if (exposureSettled) return;
         Integer state = result.get(CaptureResult.CONTROL_AE_STATE);
@@ -1751,6 +1756,7 @@ final class RoundVideoCameraController {
         applyVideoStabilization(builder, selection.characteristics);
         // Applied to the standby camera as well, so switching cameras does not change brightness.
         applyExposureBoost(builder, selection.characteristics, logConfiguration);
+        applyAntibanding(builder, selection.characteristics, logConfiguration);
         if (selection.fpsRange != null) {
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);
             if (logConfiguration) {
@@ -1802,6 +1808,7 @@ final class RoundVideoCameraController {
                     if (session != captureSession) return;
                     verifyTorchResult(request, result);
                     trackExposure(result);
+                    trackSceneFlicker(result);
                     Long timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP);
                     if (timestampNs == null || timestampNs <= captureFpsLastTimestampNs) return;
                     if (captureFpsLastTimestampNs != 0L
@@ -1988,6 +1995,53 @@ final class RoundVideoCameraController {
         previewTimestampFirstNs = 0L;
         previewTimestampLastNs = 0L;
         previewTimestampNonMonotonic = 0L;
+    }
+
+    /**
+     * Under lights that flicker at 50 Hz, tells auto exposure so. Left on automatic the camera
+     * holds the shutter open for a full 1/30 s in a dim room, and a front sensor that needs a
+     * little more than its exposure time per frame then delivers 28.5 frames a second instead
+     * of 30. Told about the flicker it uses a multiple of the lights' 10 ms cycle, 30 ms, which
+     * fits inside a 30 fps frame and also keeps bands of light from rolling through the picture.
+     * The flicker is the one seen in the previous recording, because changing the request while
+     * recording can stall the camera.
+     */
+    private void applyAntibanding(
+            @NonNull CaptureRequest.Builder builder,
+            @NonNull CameraCharacteristics cameraCharacteristics,
+            boolean logConfiguration
+    ) {
+        if (org.telegram.utils.settings.SharedSettings.roundVideoSceneFlicker.get()
+                != CaptureResult.STATISTICS_SCENE_FLICKER_50HZ) {
+            return;
+        }
+        int[] modes = cameraCharacteristics.get(
+                CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES
+        );
+        if (!contains(modes, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_50HZ)) return;
+        builder.set(
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_50HZ
+        );
+        if (logConfiguration) diagnostics.log("antibanding: 50 Hz, seen in an earlier recording");
+    }
+
+    /** Remembers the mains flicker the camera reports, for {@link #applyAntibanding}. */
+    private void trackSceneFlicker(@NonNull TotalCaptureResult result) {
+        Integer flicker = result.get(CaptureResult.STATISTICS_SCENE_FLICKER);
+        if (flicker == null || flicker == CaptureResult.STATISTICS_SCENE_FLICKER_NONE) {
+            sceneFlickerResults = 0;
+            return;
+        }
+        if (flicker != sceneFlickerCandidate) {
+            sceneFlickerCandidate = flicker;
+            sceneFlickerResults = 0;
+        }
+        if (++sceneFlickerResults == SCENE_FLICKER_RESULTS
+                && org.telegram.utils.settings.SharedSettings.roundVideoSceneFlicker.get() != flicker) {
+            org.telegram.utils.settings.SharedSettings.roundVideoSceneFlicker.set(flicker);
+            diagnostics.log("scene flicker remembered: " + flicker);
+        }
     }
 
     /**

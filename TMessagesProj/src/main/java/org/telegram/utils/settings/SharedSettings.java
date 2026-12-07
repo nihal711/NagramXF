@@ -52,6 +52,14 @@ public final class SharedSettings {
     public static final EnumSetting<RoundVideoSession.Framing> roundVideoFraming =
         EnumSetting.of("round_video_framing", RoundVideoSession.Framing.WIDE);
 
+    /**
+     * The flicker of mains lighting the camera last reported while recording, one of the
+     * CameraMetadata.STATISTICS_SCENE_FLICKER values, or 0 before any was seen. Kept by the
+     * recorder itself, not shown in the settings.
+     */
+    public static final IntSetting roundVideoSceneFlicker =
+        IntSetting.of("round_video_scene_flicker", 0);
+
     /** Keeps the other camera streaming while recording so switching cameras is instant. */
     public static final BooleanSetting roundVideoInstantSwitch =
         BooleanSetting.of("round_video_instant_switch", true);
