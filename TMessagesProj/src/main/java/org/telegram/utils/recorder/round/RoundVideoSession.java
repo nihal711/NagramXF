@@ -76,6 +76,29 @@ public final class RoundVideoSession {
         }
     }
 
+    /** How much brighter than the camera's own choice a video message is exposed. */
+    public enum Brightness {
+        /** The camera's own exposure. */
+        NORMAL(0f),
+        /** A third of a stop brighter. */
+        SLIGHT(1f / 3f),
+        /** Two thirds of a stop brighter. */
+        BRIGHTER(2f / 3f),
+        /** A full stop brighter. */
+        BRIGHTEST(1f);
+
+        private final float exposureValue;
+
+        Brightness(float exposureValue) {
+            this.exposureValue = exposureValue;
+        }
+
+        /** Returns the exposure compensation in stops. */
+        public float getExposureValue() {
+            return exposureValue;
+        }
+    }
+
     /** Preferred Camera2 source resolution relative to the encoded output. */
     public enum CameraResolution {
         /** Uses a source crop twice the output size. */
