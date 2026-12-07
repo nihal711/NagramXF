@@ -139,6 +139,33 @@ public final class RoundVideoSession {
         }
     }
 
+    /** How far the white balance of a video message is moved towards yellow. */
+    public enum Warmth {
+        /** The camera's own white balance. */
+        NORMAL(1f, 1f),
+        SLIGHT(1.01f, 0.97f),
+        WARMER(1.02f, 0.94f),
+        WARMEST(1.04f, 0.9f);
+
+        private final float redGain;
+        private final float blueGain;
+
+        Warmth(float redGain, float blueGain) {
+            this.redGain = redGain;
+            this.blueGain = blueGain;
+        }
+
+        /** Returns the factor red is multiplied by; green is left alone. */
+        public float getRedGain() {
+            return redGain;
+        }
+
+        /** Returns the factor blue is multiplied by; green is left alone. */
+        public float getBlueGain() {
+            return blueGain;
+        }
+    }
+
     /** How tightly the front camera frames the face. */
     public enum Framing {
         /** The whole square the camera offers. */
