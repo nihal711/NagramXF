@@ -33,6 +33,17 @@ final class RoundVideoOverlayRenderer {
     private static final long TEMPORAL_RESET_NS = 100_000_000L;
     private static final double TEMPORAL_TIME_CONSTANT_NS = 280_000_000.0;
     private static final int LOGO_FRAME_COUNT = 27;
+    /** Side of the small copy of the camera picture that the exposure meter reads back. */
+    private static final int METER_SIZE = 40;
+    /** Share of the picture's half width that the meter looks at, the middle of the circle. */
+    private static final float METER_RADIUS = 0.8f;
+    /** While the camera's own exposure is still settling, the meter follows it this quickly. */
+    private static final long METER_SETTLING_NS = 1_500_000_000L;
+    private static final double METER_SETTLING_TIME_CONSTANT_NS = 150_000_000.0;
+    private static final double METER_TIME_CONSTANT_NS = 600_000_000.0;
+    private static final int METER_SETTLED_INTERVAL = 3;
+    /** Below this average the lens is covered or the room is black; the last lift is kept. */
+    private static final float METER_MINIMUM_LUMA = 0.02f;
 
     private static final int TEXTURE_BLUR = 0;
     private static final int TEXTURE_BLUR_TEMP = 1;
@@ -284,6 +295,20 @@ final class RoundVideoOverlayRenderer {
     private boolean switchNewFrameCaptured;
     private float newSwitchBlurRadius = -1f;
 
+    private final CameraProgram meterProgram;
+    private final int[] meterFrameBuffer = new int[1];
+    private final int[] meterTexture = new int[1];
+    private final ByteBuffer meterPixels;
+    private final float[] meterShape = new float[256];
+    private final float meterTargetLuma;
+    private final float meterMaximumLift;
+    /** Strength of the tone curve for the frame being drawn, see {@link #gradeFunction}. */
+    private float lift;
+    private boolean liftMeasured;
+    private long meterStartedNs;
+    private long lastMeterNs;
+    private int meterFrame;
+
     RoundVideoOverlayRenderer(
             int outputSize,
             @NonNull Size inputSize,
@@ -297,12 +322,30 @@ final class RoundVideoOverlayRenderer {
         this.compositionEnabled = compositionEnabled;
         explicitTextureLod = supportsExplicitTextureLod();
         RoundVideoSession.Warmth warmth = SharedSettings.roundVideoWarmth.get();
+        RoundVideoSession.Shadows shadows = SharedSettings.roundVideoShadows.get();
+        meterTargetLuma = shadows.getTargetLuma();
+        meterMaximumLift = shadows.getMaximumLift();
         String grade = gradeFunction(
                 warmth.getRedGain(),
+                warmth.getGreenGain(),
                 warmth.getBlueGain(),
-                SharedSettings.roundVideoShadows.get().getLift(),
+                meterMaximumLift > 0f,
                 SharedSettings.roundVideoColorStrength.get().getSaturation()
         );
+        if (meterMaximumLift > 0f) {
+            meterProgram = new CameraProgram(CAMERA_FRAGMENT_SHADER.replace(
+                    GRADE_PLACEHOLDER,
+                    gradeFunction(1f, 1f, 1f, false, 1f)
+            ));
+            meterPixels = ByteBuffer.allocateDirect(METER_SIZE * METER_SIZE * 4)
+                    .order(ByteOrder.nativeOrder());
+            for (int value = 0; value < meterShape.length; value++) {
+                meterShape[value] = liftShape(value / 255f);
+            }
+        } else {
+            meterProgram = null;
+            meterPixels = null;
+        }
         cameraProgram = new CameraProgram(CAMERA_FRAGMENT_SHADER.replace(GRADE_PLACEHOLDER, grade));
         copyProgram = new Program(
                 TEXTURE_VERTEX_SHADER,
@@ -366,9 +409,44 @@ final class RoundVideoOverlayRenderer {
                 switchNewBlurSize,
                 GLES20.GL_LINEAR
         );
+        if (meterProgram != null) {
+            GLES20.glGenTextures(1, meterTexture, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, meterTexture[0]);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D,
+                    0,
+                    GLES20.GL_RGBA,
+                    METER_SIZE,
+                    METER_SIZE,
+                    0,
+                    GLES20.GL_RGBA,
+                    GLES20.GL_UNSIGNED_BYTE,
+                    null
+            );
+        }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
 
         GLES20.glGenFramebuffers(frameBuffers.length, frameBuffers, 0);
+        if (meterProgram != null) {
+            GLES20.glGenFramebuffers(1, meterFrameBuffer, 0);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, meterFrameBuffer[0]);
+            GLES20.glFramebufferTexture2D(
+                    GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0,
+                    GLES20.GL_TEXTURE_2D,
+                    meterTexture[0],
+                    0
+            );
+            int status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+            if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                throw new IllegalStateException("Incomplete meter framebuffer: 0x"
+                        + Integer.toHexString(status));
+            }
+        }
         if (compositionEnabled) {
             attachFrameBuffer(0, TEXTURE_BLUR);
             attachFrameBuffer(1, TEXTURE_BLUR_TEMP);
@@ -387,6 +465,89 @@ final class RoundVideoOverlayRenderer {
         textureBuffer = createBuffer(textureData);
         GLES20.glEnableVertexAttribArray(0);
         GLES20.glEnableVertexAttribArray(1);
+    }
+
+    /**
+     * Measures the camera picture and sets how strongly the Shadows curve brightens it. Call it
+     * for every frame of the camera in use, before the frame is drawn anywhere.
+     *
+     * <p>The curve multiplies a pixel of brightness {@code l} by {@code 1 + lift * shape(l)}, so
+     * the average brightness after it is {@code mean(l) + lift * mean(l * shape(l))}. Both means
+     * are taken from a small copy of the picture, which gives the lift that lands the average on
+     * the target in one step, with nothing fed back. A picture already at or above the target
+     * gets no lift. The result is smoothed over time so that the correction does not flicker,
+     * and follows faster at the start of a session, where the camera's own exposure is still
+     * moving.
+     */
+    void meter(int cameraTexture, @NonNull float[] textureMatrix, long frameTimeNs) {
+        if (meterProgram == null) return;
+        if (meterStartedNs == 0) meterStartedNs = frameTimeNs;
+        boolean settling = !liftMeasured || frameTimeNs - meterStartedNs < METER_SETTLING_NS;
+        if (!settling && meterFrame++ % METER_SETTLED_INTERVAL != 0) return;
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, meterFrameBuffer[0]);
+        GLES20.glViewport(0, 0, METER_SIZE, METER_SIZE);
+        bindCameraProgram(meterProgram, textureMatrix);
+        bindExternalTexture(0, cameraTexture);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        meterPixels.clear();
+        GLES20.glReadPixels(
+                0,
+                0,
+                METER_SIZE,
+                METER_SIZE,
+                GLES20.GL_RGBA,
+                GLES20.GL_UNSIGNED_BYTE,
+                meterPixels
+        );
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+
+        float center = (METER_SIZE - 1) * 0.5f;
+        float radius = METER_SIZE * 0.5f * METER_RADIUS;
+        float radiusSquared = radius * radius;
+        double lumaSum = 0.0;
+        double liftedSum = 0.0;
+        int count = 0;
+        for (int y = 0; y < METER_SIZE; y++) {
+            float dy = y - center;
+            for (int x = 0; x < METER_SIZE; x++) {
+                float dx = x - center;
+                if (dx * dx + dy * dy > radiusSquared) continue;
+                int offset = (y * METER_SIZE + x) * 4;
+                float luma = ((meterPixels.get(offset) & 0xFF) * 0.299f
+                        + (meterPixels.get(offset + 1) & 0xFF) * 0.587f
+                        + (meterPixels.get(offset + 2) & 0xFF) * 0.114f) / 255f;
+                lumaSum += luma;
+                liftedSum += luma * meterShape[Math.min(255, Math.round(luma * 255f))];
+                count++;
+            }
+        }
+        if (count == 0) return;
+        float meanLuma = (float) (lumaSum / count);
+        float meanLifted = (float) (liftedSum / count);
+        if (meanLuma < METER_MINIMUM_LUMA || meanLifted <= 0f) return;
+        float wanted = Math.max(
+                0f,
+                Math.min(meterMaximumLift, (meterTargetLuma - meanLuma) / meanLifted)
+        );
+        if (!liftMeasured) {
+            lift = wanted;
+            liftMeasured = true;
+        } else {
+            double timeConstant = settling
+                    ? METER_SETTLING_TIME_CONSTANT_NS
+                    : METER_TIME_CONSTANT_NS;
+            double elapsedNs = Math.max(0L, frameTimeNs - lastMeterNs);
+            lift += (wanted - lift) * (float) (1.0 - Math.exp(-elapsedNs / timeConstant));
+        }
+        lastMeterNs = frameTimeNs;
+    }
+
+    /** The part of the Shadows curve that depends on brightness, the same as in the shader. */
+    private static float liftShape(float luma) {
+        float dark = Math.max(0f, 1f - luma);
+        return (float) (dark * Math.sqrt(dark)) * luma / (luma + 0.02f);
     }
 
     void render(
@@ -433,6 +594,10 @@ final class RoundVideoOverlayRenderer {
         updateCameraTextureBuffers();
         historyValid = false;
         lastHistoryFrameNs = 0;
+        // The other camera has its own exposure, so the meter starts over and settles quickly.
+        liftMeasured = false;
+        meterStartedNs = 0;
+        meterFrame = 0;
     }
 
     void captureSwitchFrame(
@@ -549,6 +714,11 @@ final class RoundVideoOverlayRenderer {
         gaussianBlurProgram.release();
         switchGaussianBlurProgram.release();
         if (watermarkProgram != null) watermarkProgram.release();
+        if (meterProgram != null) {
+            meterProgram.release();
+            GLES20.glDeleteTextures(1, meterTexture, 0);
+            GLES20.glDeleteFramebuffers(1, meterFrameBuffer, 0);
+        }
         GLES20.glDeleteTextures(textures.length, textures, 0);
         GLES20.glDeleteFramebuffers(frameBuffers.length, frameBuffers, 0);
     }
@@ -829,6 +999,7 @@ final class RoundVideoOverlayRenderer {
                 selectedTextureBuffer
         );
         GLES20.glUniformMatrix4fv(program.textureMatrixHandle, 1, false, textureMatrix, 0);
+        if (program.liftHandle >= 0) GLES20.glUniform1f(program.liftHandle, lift);
     }
 
     private void bindProgram(Program program, int textureOffset, int vertexOffset) {
@@ -1246,41 +1417,47 @@ final class RoundVideoOverlayRenderer {
 
     /**
      * GLSL for the Warmth, Shadows and Color settings, applied to every pixel read from the
-     * camera so the preview and the recording match. Warmth scales red and blue against green,
-     * the way a white balance correction does. Shadows multiplies a pixel by a gain that depends on
-     * its brightness: none at black, so black stays black instead of turning into haze, the most
-     * for dark tones, less for middle tones and none at white, which flattens contrast without
-     * clipping highlights. The shape was fitted to a phone whose video messages the user wanted
-     * to match; scaling the three channels together keeps the hue.
-     * Color then moves each pixel towards its own grey. With every setting off the function
-     * returns its input, so the shaders are the ones the recorder always had.
+     * camera so the preview and the recording match. Warmth scales the three channels the way a
+     * white balance correction does. Shadows multiplies a pixel by a gain that depends on its
+     * brightness: none at black, so black stays black instead of turning into haze, the most
+     * for dark tones, less for middle tones and none at white, which brightens the picture
+     * without clipping highlights. The shape was fitted to a phone whose video messages the user
+     * wanted to match, on pixels both phones recorded at the same moment; its strength is the
+     * uniform {@code uLift}, set for every frame by {@link #meter}. Scaling the three channels
+     * together keeps the hue. Color then moves each pixel towards its own grey. With every
+     * setting off the function returns its input, so the shaders are the ones the recorder
+     * always had.
      */
     private static String gradeFunction(
             float redGain,
+            float greenGain,
             float blueGain,
-            float shadowLift,
+            boolean lift,
             float saturation
     ) {
-        StringBuilder function = new StringBuilder(512);
+        StringBuilder function = new StringBuilder(640);
+        if (lift) {
+            function.append("uniform float uLift;\n");
+        }
         function.append("vec3 grade(vec3 color) {\n");
-        if (redGain != 1f || blueGain != 1f) {
+        if (redGain != 1f || greenGain != 1f || blueGain != 1f) {
             function.append("    color = min(color * vec3(")
                     .append(Float.toString(redGain))
-                    .append(", 1.0, ")
+                    .append(", ")
+                    .append(Float.toString(greenGain))
+                    .append(", ")
                     .append(Float.toString(blueGain))
                     .append("), vec3(1.0));\n");
         }
-        boolean lift = shadowLift > 0f;
         boolean soften = saturation < 1f;
         if (lift || soften) {
             function.append("    const vec3 weights = vec3(0.299, 0.587, 0.114);\n");
         }
         if (lift) {
             function.append("    float luma = dot(color, weights);\n")
-                    .append("    float dark = 1.0 - luma;\n")
-                    .append("    color = min(color * (1.0 + ")
-                    .append(Float.toString(shadowLift))
-                    .append(" * dark * dark * luma / (luma + 0.05)), vec3(1.0));\n");
+                    .append("    float dark = max(1.0 - luma, 0.0);\n")
+                    .append("    color = min(color * (1.0 + uLift * dark * sqrt(dark)")
+                    .append(" * luma / (luma + 0.02)), vec3(1.0));\n");
         }
         if (soften) {
             function.append("    color = mix(vec3(dot(color, weights)), color, ")
@@ -1372,10 +1549,13 @@ final class RoundVideoOverlayRenderer {
 
     private static class CameraProgram extends Program {
         final int textureMatrixHandle;
+        /** -1 in a shader whose grade has no Shadows curve. */
+        final int liftHandle;
 
         CameraProgram(String fragmentShaderSource) {
             super(CAMERA_VERTEX_SHADER, fragmentShaderSource);
             textureMatrixHandle = GLES20.glGetUniformLocation(program, "uTextureMatrix");
+            liftHandle = GLES20.glGetUniformLocation(program, "uLift");
         }
     }
 
