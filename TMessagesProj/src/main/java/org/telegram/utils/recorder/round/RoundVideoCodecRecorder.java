@@ -30,29 +30,29 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BIT_RATE = 96_000;
     /**
-     * Five filters in series, each as {b0, b1, b2, a1, a2}, that give the camcorder microphone
-     * path the tone of an iPhone's video message: no rumble below 77 Hz, less boxiness around
-     * 300 Hz (-6 dB, wide), a little more around 860 Hz (+3 dB), less presence around 3 kHz
-     * (-6 dB, wide) and more air above 6.5 kHz (+3 dB). Fitted to the same words recorded on
-     * both phones at the same moment, side by side; after them the two spectra agree within
-     * 2 dB per third octave.
+     * Three filters in series, each as {b0, b1, b2, a1, a2}, that give the camcorder microphone
+     * path the tone of an iPhone's video message: more body below 125 Hz (up to +6 dB), a little less
+     * presence around 3 kHz (-2 dB) and more air above 5 kHz (up to +7 dB). Fitted to the
+     * average of two recordings made on both phones at the same moment, side by side, one
+     * spoken and one sung. The two recordings disagree with each other by about 2 dB per third
+     * octave, so nothing finer than these three broad moves is supported by them.
      */
     private static final double[][] AUDIO_TONE = {
-            {0.9928788, -1.9857576, 0.9928788, -1.9857069, 0.9858084},
-            {0.9833515, -1.9316973, 0.9498959, -1.9316973, 0.9332474},
-            {1.0067090, -1.9567883, 0.9625363, -1.9567883, 0.9692453},
-            {0.8396691, -1.2424192, 0.5174809, -1.2424192, 0.3571501},
-            {1.2944349, -1.2228493, 0.4323394, -0.7762481, 0.2801730},
+            {1.0039991, -1.9805580, 0.9769288, -1.9806503, 0.9808357},
+            {0.9067606, -1.3339024, 0.6050937, -1.3339024, 0.5118543},
+            {2.1257605, -3.0148640, 1.1752154, -1.1141346, 0.4002466},
     };
     /**
-     * Level of the sound at which the gain is 1. An iPhone follows the loudness of a voice
-     * only half way: against this microphone its gain fell by about 1 dB for every 2 dB the
-     * voice got louder, and that is the rule used here, gain = sqrt(this / level).
+     * Level of the sound at which the gain would be 1. An iPhone records a voice about 7 dB
+     * lower than this microphone does and follows its loudness only part of the way, so the
+     * gain is sqrt(this / level): about 0.5 for a normal voice, less for a loud one.
      */
-    private static final float AUDIO_REFERENCE_LEVEL = 6_250f;
-    /** A quiet room is raised by no more than 9.5 dB, a shout lowered by no more than 6 dB. */
-    private static final float AUDIO_MAXIMUM_GAIN = 3f;
-    private static final float AUDIO_MINIMUM_GAIN = 0.5f;
+    private static final float AUDIO_REFERENCE_LEVEL = 2_150f;
+    /** Level assumed before any sound has been measured: a normal voice. */
+    private static final float AUDIO_START_LEVEL = 7_500f;
+    /** A quiet room is raised by no more than 6 dB, a shout lowered by no more than 12 dB. */
+    private static final float AUDIO_MAXIMUM_GAIN = 2f;
+    private static final float AUDIO_MINIMUM_GAIN = 0.25f;
     /** No sample leaves louder than this, just under full scale. */
     private static final float AUDIO_PEAK_LIMIT = 30_000f;
     /**
@@ -94,8 +94,8 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private MediaCodec audioCodec;
     private AudioRecord audioRecord;
     /** Measured level and current gain of {@link #levelAudio}. Audio thread only. */
-    private float audioLevel = AUDIO_REFERENCE_LEVEL;
-    private float audioGain = 1f;
+    private float audioLevel = AUDIO_START_LEVEL;
+    private float audioGain = (float) Math.sqrt(AUDIO_REFERENCE_LEVEL / AUDIO_START_LEVEL);
     /** Memory of the {@link #AUDIO_TONE} filters, two values each. Audio thread only. */
     private final double[][] audioToneState = new double[AUDIO_TONE.length][2];
     private Surface videoInputSurface;
@@ -388,7 +388,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
      * <p>First the tone filters, see {@link #AUDIO_TONE}. Then an automatic level control: the
      * level of the sound is followed upwards within a syllable and downwards slowly, and the
      * gain makes up half of its distance from {@link #AUDIO_REFERENCE_LEVEL}, within limits, so
-     * a loud voice is turned down a little and a faint one up a little, as an iPhone does. A
+     * a loud voice is turned down a little more than a faint one, as an iPhone does. A
      * sudden loud sound is held at {@link #AUDIO_PEAK_LIMIT} by turning the gain down at once.
      */
     private void levelAudio(@NonNull ByteBuffer buffer, int frames) {
