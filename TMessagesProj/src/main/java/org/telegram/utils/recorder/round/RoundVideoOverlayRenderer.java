@@ -44,6 +44,12 @@ final class RoundVideoOverlayRenderer {
     private static final int METER_SETTLED_INTERVAL = 3;
     /** Below this average the lens is covered or the room is black; the last lift is kept. */
     private static final float METER_MINIMUM_LUMA = 0.02f;
+    /**
+     * Share of the metered pixels that must look like skin before skin starts to count, and the
+     * share from which it alone decides. In between the two targets are blended.
+     */
+    private static final float METER_SKIN_SHARE_START = 0.05f;
+    private static final float METER_SKIN_SHARE_FULL = 0.15f;
 
     private static final int TEXTURE_BLUR = 0;
     private static final int TEXTURE_BLUR_TEMP = 1;
@@ -300,6 +306,7 @@ final class RoundVideoOverlayRenderer {
     private final int[] meterTexture = new int[1];
     private final ByteBuffer meterPixels;
     private final float[] meterShape = new float[256];
+    private final float meterSkinTargetLuma;
     private final float meterTargetLuma;
     private final float meterMaximumLift;
     /** Strength of the tone curve for the frame being drawn, see {@link #gradeFunction}. */
@@ -323,6 +330,7 @@ final class RoundVideoOverlayRenderer {
         explicitTextureLod = supportsExplicitTextureLod();
         RoundVideoSession.Warmth warmth = SharedSettings.roundVideoWarmth.get();
         RoundVideoSession.Shadows shadows = SharedSettings.roundVideoShadows.get();
+        meterSkinTargetLuma = shadows.getSkinTargetLuma();
         meterTargetLuma = shadows.getTargetLuma();
         meterMaximumLift = shadows.getMaximumLift();
         String grade = gradeFunction(
@@ -472,12 +480,14 @@ final class RoundVideoOverlayRenderer {
      * for every frame of the camera in use, before the frame is drawn anywhere.
      *
      * <p>The curve multiplies a pixel of brightness {@code l} by {@code 1 + lift * shape(l)}, so
-     * the average brightness after it is {@code mean(l) + lift * mean(l * shape(l))}. Both means
-     * are taken from a small copy of the picture, which gives the lift that lands the average on
-     * the target in one step, with nothing fed back. A picture already at or above the target
-     * gets no lift. The result is smoothed over time so that the correction does not flicker,
-     * and follows faster at the start of a session, where the camera's own exposure is still
-     * moving.
+     * the average brightness of a set of pixels after it is
+     * {@code mean(l) + lift * mean(l * shape(l))}. Both means are taken from a small copy of the
+     * picture, which gives the lift that lands the average on a target in one step, with nothing
+     * fed back. That is done for the pixels that look like skin, with the skin target, and for
+     * all of them, with the target for the whole picture; skin decides once there is enough of
+     * it. Pixels at or above their target get no lift. The result is smoothed over time so that
+     * the correction does not flicker, and follows faster at the start of a session, where the
+     * camera's own exposure is still moving.
      */
     void meter(int cameraTexture, @NonNull float[] textureMatrix, long frameTimeNs) {
         if (meterProgram == null) return;
@@ -508,29 +518,48 @@ final class RoundVideoOverlayRenderer {
         float radiusSquared = radius * radius;
         double lumaSum = 0.0;
         double liftedSum = 0.0;
+        double skinLumaSum = 0.0;
+        double skinLiftedSum = 0.0;
         int count = 0;
+        int skinCount = 0;
         for (int y = 0; y < METER_SIZE; y++) {
             float dy = y - center;
             for (int x = 0; x < METER_SIZE; x++) {
                 float dx = x - center;
                 if (dx * dx + dy * dy > radiusSquared) continue;
                 int offset = (y * METER_SIZE + x) * 4;
-                float luma = ((meterPixels.get(offset) & 0xFF) * 0.299f
-                        + (meterPixels.get(offset + 1) & 0xFF) * 0.587f
-                        + (meterPixels.get(offset + 2) & 0xFF) * 0.114f) / 255f;
+                float red = (meterPixels.get(offset) & 0xFF) / 255f;
+                float green = (meterPixels.get(offset + 1) & 0xFF) / 255f;
+                float blue = (meterPixels.get(offset + 2) & 0xFF) / 255f;
+                float luma = red * 0.299f + green * 0.587f + blue * 0.114f;
+                float lifted = luma * meterShape[Math.min(255, Math.round(luma * 255f))];
                 lumaSum += luma;
-                liftedSum += luma * meterShape[Math.min(255, Math.round(luma * 255f))];
+                liftedSum += lifted;
                 count++;
+                if (looksLikeSkin(red, green, blue, luma)) {
+                    skinLumaSum += luma;
+                    skinLiftedSum += lifted;
+                    skinCount++;
+                }
             }
         }
         if (count == 0) return;
         float meanLuma = (float) (lumaSum / count);
         float meanLifted = (float) (liftedSum / count);
         if (meanLuma < METER_MINIMUM_LUMA || meanLifted <= 0f) return;
-        float wanted = Math.max(
-                0f,
-                Math.min(meterMaximumLift, (meterTargetLuma - meanLuma) / meanLifted)
-        );
+        float wanted = (meterTargetLuma - meanLuma) / meanLifted;
+        float skinShare = skinCount / (float) count;
+        if (skinShare > METER_SKIN_SHARE_START && skinLiftedSum > 0.0) {
+            float skinWanted = (float) ((meterSkinTargetLuma - skinLumaSum / skinCount)
+                    / (skinLiftedSum / skinCount));
+            float weight = Math.min(
+                    1f,
+                    (skinShare - METER_SKIN_SHARE_START)
+                            / (METER_SKIN_SHARE_FULL - METER_SKIN_SHARE_START)
+            );
+            wanted += (skinWanted - wanted) * weight;
+        }
+        wanted = Math.max(0f, Math.min(meterMaximumLift, wanted));
         if (!liftMeasured) {
             lift = wanted;
             liftMeasured = true;
@@ -542,6 +571,19 @@ final class RoundVideoOverlayRenderer {
             lift += (wanted - lift) * (float) (1.0 - Math.exp(-elapsedNs / timeConstant));
         }
         lastMeterNs = frameTimeNs;
+    }
+
+    /**
+     * Whether a camera pixel has the color of skin: red above green above blue, each step a
+     * moderate share of the brightness. Loose on purpose; it also takes wood and warm walls,
+     * which is why skin only decides when a good part of the picture passes.
+     */
+    private static boolean looksLikeSkin(float red, float green, float blue, float luma) {
+        if (luma < 0.1f || luma > 0.95f) return false;
+        float redOverGreen = (red - green) / luma;
+        float greenOverBlue = (green - blue) / luma;
+        return redOverGreen > 0.1f && redOverGreen < 0.5f
+                && greenOverBlue > 0.04f && greenOverBlue < 0.5f;
     }
 
     /** The part of the Shadows curve that depends on brightness, the same as in the shader. */
