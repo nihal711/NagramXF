@@ -199,8 +199,11 @@ public final class RoundVideoSession {
         /** The whole square the camera offers. */
         WIDE(1f),
         CLOSER(1.2f),
-        /** The framing of an iPhone front camera, measured on clips recorded side by side. */
-        CLOSE(1.32f),
+        /**
+         * The framing of an iPhone front camera, measured on clips recorded side by side. Just
+         * past what a 16:9 stream off a 4:3 sensor shows, so that stream is the one recorded.
+         */
+        CLOSE(1.34f),
         CLOSEST(1.6f);
 
         private final float zoom;
