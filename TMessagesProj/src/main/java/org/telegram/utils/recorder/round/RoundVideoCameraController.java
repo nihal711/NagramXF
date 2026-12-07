@@ -144,6 +144,10 @@ final class RoundVideoCameraController {
     private static final int TORCH_VERIFICATION_RETRY_FRAME = 3;
     private static final int TORCH_VERIFICATION_FAILURE_FRAME = 6;
     private static final long COMMON_START_TIMEOUT_MS = 3_000L;
+    /** Longest wait for auto exposure after the first camera frame before recording anyway. */
+    private static final long EXPOSURE_SETTLE_TIMEOUT_MS = 600L;
+    /** Consecutive settled capture results required, so one stray report does not count. */
+    private static final int EXPOSURE_SETTLED_RESULTS = 2;
 
     private final Context context;
     private final CameraManager cameraManager;
@@ -170,6 +174,10 @@ final class RoundVideoCameraController {
     private RoundVideoGlProcessor glProcessor;
     private RoundVideoCodecRecorder recorder;
     private RoundVideoCodecRecorder commonStartRecorder;
+    /** Recorder whose audio is ready and whose video start waits for auto exposure. */
+    private RoundVideoCodecRecorder exposureWaitRecorder;
+    private boolean exposureSettled;
+    private int exposureSettledResults;
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
     private CameraCaptureSession warmCaptureSession;
@@ -294,6 +302,8 @@ final class RoundVideoCameraController {
         ));
     };
 
+    private final Runnable exposureSettleTimeoutRunnable = () -> onExposureSettled("timeout");
+
     RoundVideoCameraController(
             @NonNull Context context,
             @NonNull TextureView previewView,
@@ -336,6 +346,9 @@ final class RoundVideoCameraController {
         stopping = false;
         frameRateFallbackAttempted = false;
         commonStartRecorder = null;
+        exposureWaitRecorder = null;
+        exposureSettled = false;
+        exposureSettledResults = 0;
         previewTransformEnabled = true;
         segmentStartedNs = SystemClock.elapsedRealtimeNanos();
         resetPreviewFrameMetrics();
@@ -1548,6 +1561,10 @@ final class RoundVideoCameraController {
             if (handler != null) {
                 handler.removeCallbacks(commonStartTimeoutRunnable);
                 handler.postDelayed(commonStartTimeoutRunnable, COMMON_START_TIMEOUT_MS);
+                handler.removeCallbacks(exposureSettleTimeoutRunnable);
+                if (!exposureSettled) {
+                    handler.postDelayed(exposureSettleTimeoutRunnable, EXPOSURE_SETTLE_TIMEOUT_MS);
+                }
             }
             currentRecorder.startRecording(
                     () -> postToCameraThread(
@@ -1572,6 +1589,15 @@ final class RoundVideoCameraController {
                 || captureSession == null || glProcessor == null) {
             return;
         }
+        if (!exposureSettled) {
+            // The first frames of a camera that has just opened are too bright or too dark
+            // until auto exposure finds its level, which shows as a flash at the start of the
+            // video. Audio captured meanwhile is dropped when the streams are aligned.
+            exposureWaitRecorder = expectedRecorder;
+            diagnostics.log("audio ready; waiting for auto exposure: segmentElapsedMs="
+                    + elapsedMs(segmentStartedNs));
+            return;
+        }
         try {
             glProcessor.startRecording(expectedRecorder.getTimeOriginNs());
             diagnostics.log("common A/V start armed; waiting for next camera frame: segmentElapsedMs="
@@ -1580,6 +1606,37 @@ final class RoundVideoCameraController {
             cancelCommonStartWait();
             reportError(e);
         }
+    }
+
+    /** Counts capture results until auto exposure reports that it has found its level. */
+    private void trackExposure(@NonNull TotalCaptureResult result) {
+        if (exposureSettled) return;
+        Integer state = result.get(CaptureResult.CONTROL_AE_STATE);
+        if (state == null) {
+            // A camera that does not report its state: leave it to the timeout.
+            return;
+        }
+        boolean settled = state == CaptureResult.CONTROL_AE_STATE_CONVERGED
+                || state == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+                || state == CaptureResult.CONTROL_AE_STATE_LOCKED;
+        exposureSettledResults = settled ? exposureSettledResults + 1 : 0;
+        if (exposureSettledResults >= EXPOSURE_SETTLED_RESULTS) {
+            onExposureSettled("state=" + state
+                    + ", exposureNs=" + result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                    + ", iso=" + result.get(CaptureResult.SENSOR_SENSITIVITY));
+        }
+    }
+
+    private void onExposureSettled(@NonNull String reason) {
+        if (exposureSettled) return;
+        exposureSettled = true;
+        Handler handler = cameraHandler;
+        if (handler != null) handler.removeCallbacks(exposureSettleTimeoutRunnable);
+        diagnostics.log("auto exposure settled: " + reason
+                + ", segmentElapsedMs=" + elapsedMs(segmentStartedNs));
+        RoundVideoCodecRecorder waiting = exposureWaitRecorder;
+        exposureWaitRecorder = null;
+        if (waiting != null) startVideoAfterAudioReady(waiting);
     }
 
     private void announceRecordingStarted(
@@ -1600,8 +1657,12 @@ final class RoundVideoCameraController {
 
     private void cancelCommonStartWait() {
         Handler handler = cameraHandler;
-        if (handler != null) handler.removeCallbacks(commonStartTimeoutRunnable);
+        if (handler != null) {
+            handler.removeCallbacks(commonStartTimeoutRunnable);
+            handler.removeCallbacks(exposureSettleTimeoutRunnable);
+        }
         commonStartRecorder = null;
+        exposureWaitRecorder = null;
     }
 
     private void applyRepeatingRequest() {
@@ -1733,6 +1794,7 @@ final class RoundVideoCameraController {
                 ) {
                     if (session != captureSession) return;
                     verifyTorchResult(request, result);
+                    trackExposure(result);
                     Long timestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP);
                     if (timestampNs == null || timestampNs <= captureFpsLastTimestampNs) return;
                     if (captureFpsLastTimestampNs != 0L
