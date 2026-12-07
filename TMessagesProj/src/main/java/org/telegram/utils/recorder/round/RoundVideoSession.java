@@ -175,7 +175,7 @@ public final class RoundVideoSession {
         /** The camera's own white balance. */
         NORMAL(1f, 1f, 1f),
         SLIGHT(0.993f, 1.007f, 0.981f),
-        WARMER(0.986f, 1.014f, 0.962f),
+        WARMER(0.986f, 1.014f, 0.969f),
         WARMEST(0.98f, 1.025f, 0.93f);
 
         private final float redGain;
