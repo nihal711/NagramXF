@@ -44,6 +44,10 @@ public final class SharedSettings {
     public static final EnumSetting<RoundVideoSession.ColorStrength> roundVideoColorStrength =
         EnumSetting.of("round_video_color_strength", RoundVideoSession.ColorStrength.NORMAL);
 
+    /** Warms the white balance of video messages. */
+    public static final EnumSetting<RoundVideoSession.Warmth> roundVideoWarmth =
+        EnumSetting.of("round_video_warmth", RoundVideoSession.Warmth.NORMAL);
+
     /** Crops the front camera so the face fills more of the circle. */
     public static final EnumSetting<RoundVideoSession.Framing> roundVideoFraming =
         EnumSetting.of("round_video_framing", RoundVideoSession.Framing.WIDE);

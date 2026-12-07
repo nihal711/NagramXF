@@ -296,7 +296,10 @@ final class RoundVideoOverlayRenderer {
         this.sourceCropSize = sourceCropSize;
         this.compositionEnabled = compositionEnabled;
         explicitTextureLod = supportsExplicitTextureLod();
+        RoundVideoSession.Warmth warmth = SharedSettings.roundVideoWarmth.get();
         String grade = gradeFunction(
+                warmth.getRedGain(),
+                warmth.getBlueGain(),
                 SharedSettings.roundVideoShadows.get().getLift(),
                 SharedSettings.roundVideoColorStrength.get().getSaturation()
         );
@@ -1242,16 +1245,29 @@ final class RoundVideoOverlayRenderer {
     }
 
     /**
-     * GLSL for the Shadows and Color settings, applied to every pixel read from the camera so
-     * the preview and the recording match. Shadows multiplies a pixel by a gain that is largest
+     * GLSL for the Warmth, Shadows and Color settings, applied to every pixel read from the
+     * camera so the preview and the recording match. Warmth scales red and blue against green,
+     * the way a white balance correction does. Shadows multiplies a pixel by a gain that is largest
      * at black and fades with the cube of the distance from white, which brightens dark areas
      * and leaves highlights where they were; scaling the three channels together keeps the hue.
-     * Color then moves each pixel towards its own grey. With both settings off the function
+     * Color then moves each pixel towards its own grey. With every setting off the function
      * returns its input, so the shaders are the ones the recorder always had.
      */
-    private static String gradeFunction(float shadowLift, float saturation) {
+    private static String gradeFunction(
+            float redGain,
+            float blueGain,
+            float shadowLift,
+            float saturation
+    ) {
         StringBuilder function = new StringBuilder(512);
         function.append("vec3 grade(vec3 color) {\n");
+        if (redGain != 1f || blueGain != 1f) {
+            function.append("    color = min(color * vec3(")
+                    .append(Float.toString(redGain))
+                    .append(", 1.0, ")
+                    .append(Float.toString(blueGain))
+                    .append("), vec3(1.0));\n");
+        }
         boolean lift = shadowLift > 0f;
         boolean soften = saturation < 1f;
         if (lift || soften) {
