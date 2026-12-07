@@ -17,6 +17,8 @@ import androidx.annotation.NonNull;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -26,7 +28,16 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     }
 
     private static final int AUDIO_SAMPLE_RATE = 48_000;
-    private static final int AUDIO_BIT_RATE = 64_000;
+    private static final int AUDIO_BIT_RATE = 96_000;
+    /**
+     * The camcorder microphone path of the phone this was tuned on records speech about 8 dB
+     * quieter than an iPhone's video messages, so the samples are amplified by that much.
+     */
+    private static final float AUDIO_GAIN = 2.5f;
+    /** Loud sounds are turned down to stay below this, about 2 dB under full scale. */
+    private static final float AUDIO_LIMIT = 26_000f;
+    /** Per sample, lets the limiter recover in roughly 150 ms. */
+    private static final float AUDIO_LIMITER_RELEASE = 1f / (0.15f * AUDIO_SAMPLE_RATE);
     private static final long BITRATE_CHECK_INTERVAL_US = 500_000L;
     private static final int AUDIO_BYTES_PER_FRAME = 2;
     private static final int AUDIO_FRAMES_PER_INPUT = 1024;
@@ -55,6 +66,8 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private MediaCodec videoCodec;
     private MediaCodec audioCodec;
     private AudioRecord audioRecord;
+    /** Recent peak of the amplified audio, see {@link #amplify}. Audio thread only. */
+    private float audioEnvelope;
     private Surface videoInputSurface;
     private Thread videoDrainThread;
     private Thread audioThread;
@@ -334,6 +347,29 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         videoInputSurface = videoCodec.createInputSurface();
     }
 
+    /**
+     * Applies {@link #AUDIO_GAIN} to the samples just read, which start at the buffer's
+     * position. A sample that would pass {@link #AUDIO_LIMIT} turns the gain down at once and
+     * the gain then recovers gradually, so loud moments are lowered as a whole rather than
+     * clipped.
+     */
+    private void amplify(@NonNull ByteBuffer buffer, int frames) {
+        ShortBuffer samples = buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer();
+        float envelope = audioEnvelope;
+        for (int i = 0; i < frames; i++) {
+            float value = samples.get(i) * AUDIO_GAIN;
+            float level = Math.abs(value);
+            if (level > envelope) {
+                envelope = level;
+            } else {
+                envelope += (level - envelope) * AUDIO_LIMITER_RELEASE;
+            }
+            if (envelope > AUDIO_LIMIT) value *= AUDIO_LIMIT / envelope;
+            samples.put(i, (short) Math.round(value));
+        }
+        audioEnvelope = envelope;
+    }
+
     private void createAudioEncoder() throws IOException {
         int minBufferSize = AudioRecord.getMinBufferSize(AUDIO_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBufferSize <= 0) throw new IllegalStateException("Unsupported audio recording configuration");
@@ -456,6 +492,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                     continue;
                 }
                 int framesRead = bytesRead / AUDIO_BYTES_PER_FRAME;
+                amplify(buffer, framesRead);
                 if (audioBasePtsUs == Long.MIN_VALUE) {
                     audioBasePtsUs = resolveAudioBasePtsUs(framesRead);
                     diagnostics.log("first audio input: basePtsUs=" + audioBasePtsUs
