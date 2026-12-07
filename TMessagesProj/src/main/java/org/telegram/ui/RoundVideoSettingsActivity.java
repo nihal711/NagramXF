@@ -43,13 +43,14 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_BRIGHTNESS = 6;
     private static final int ROW_SHADOWS = 7;
     private static final int ROW_COLOR = 8;
-    private static final int ROW_FRAMING = 9;
-    private static final int ROW_INSTANT_SWITCH = 10;
-    private static final int ROW_GENERAL_INFO = 11;
-    private static final int ROW_COMPOSITION_HEADER = 12;
-    private static final int ROW_COMPOSITION = 13;
-    private static final int ROW_COMPOSITION_INFO = 14;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 15 : 12;
+    private static final int ROW_WARMTH = 9;
+    private static final int ROW_FRAMING = 10;
+    private static final int ROW_INSTANT_SWITCH = 11;
+    private static final int ROW_GENERAL_INFO = 12;
+    private static final int ROW_COMPOSITION_HEADER = 13;
+    private static final int ROW_COMPOSITION = 14;
+    private static final int ROW_COMPOSITION_INFO = 15;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 16 : 13;
 
     private static final int[] BITRATES = {
             750_000,
@@ -204,6 +205,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             RoundVideoSession.ColorStrength.values()[index]
                     )
             );
+        } else if (position == ROW_WARMTH) {
+            showChoice(
+                    R.string.RoundVideoWarmth,
+                    new CharSequence[]{
+                            warmthLabel(RoundVideoSession.Warmth.NORMAL),
+                            warmthLabel(RoundVideoSession.Warmth.SLIGHT),
+                            warmthLabel(RoundVideoSession.Warmth.WARMER),
+                            warmthLabel(RoundVideoSession.Warmth.WARMEST)
+                    },
+                    index -> SharedSettings.roundVideoWarmth.set(
+                            RoundVideoSession.Warmth.values()[index]
+                    )
+            );
         } else if (position == ROW_FRAMING) {
             showChoice(
                     R.string.RoundVideoFraming,
@@ -298,6 +312,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         }
     }
 
+    private static String warmthLabel(RoundVideoSession.Warmth warmth) {
+        switch (warmth) {
+            case SLIGHT:
+                return LocaleController.getString(R.string.RoundVideoWarmthSlight);
+            case WARMER:
+                return LocaleController.getString(R.string.RoundVideoWarmthWarmer);
+            case WARMEST:
+                return LocaleController.getString(R.string.RoundVideoWarmthWarmest);
+            default:
+                return LocaleController.getString(R.string.RoundVideoWarmthNormal);
+        }
+    }
+
     private static String framingLabel(RoundVideoSession.Framing framing) {
         switch (framing) {
             case CLOSER:
@@ -343,6 +370,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_BRIGHTNESS
                     || position == ROW_SHADOWS
                     || position == ROW_COLOR
+                    || position == ROW_WARMTH
                     || position == ROW_FRAMING
                     || position == ROW_INSTANT_SWITCH
                     || position == ROW_COMPOSITION;
@@ -434,6 +462,12 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoColor),
                             colorLabel(SharedSettings.roundVideoColorStrength.get()),
+                            true
+                    );
+                } else if (position == ROW_WARMTH) {
+                    cell.setTextAndValue(
+                            LocaleController.getString(R.string.RoundVideoWarmth),
+                            warmthLabel(SharedSettings.roundVideoWarmth.get()),
                             true
                     );
                 } else if (position == ROW_FRAMING) {
