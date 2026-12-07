@@ -30,14 +30,35 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private static final int AUDIO_SAMPLE_RATE = 48_000;
     private static final int AUDIO_BIT_RATE = 96_000;
     /**
-     * The camcorder microphone path of the phone this was tuned on records speech about 8 dB
-     * quieter than an iPhone's video messages, so the samples are amplified by that much.
+     * Three filters in series, each as {b0, b1, b2, a1, a2}, that move the tone of the
+     * camcorder microphone path towards an iPhone's: more body below 120 Hz (+5 dB), less
+     * presence around 3 kHz (-6 dB) and more air above 6 kHz (+4.5 dB). Fitted to the spectrum
+     * of the same voice recorded on both phones side by side and applied at three quarters of
+     * the measured difference, because one clip is not much to go by.
      */
-    private static final float AUDIO_GAIN = 2.5f;
-    /** Loud sounds are turned down to stay below this, about 2 dB under full scale. */
-    private static final float AUDIO_LIMIT = 26_000f;
-    /** Per sample, lets the limiter recover in roughly 150 ms. */
-    private static final float AUDIO_LIMITER_RELEASE = 1f / (0.15f * AUDIO_SAMPLE_RATE);
+    private static final double[][] AUDIO_TONE = {
+            {1.0033451, -1.9809972, 0.9779769, -1.9810708, 0.9812483},
+            {0.8874977, -1.4324511, 0.6614222, -1.4324511, 0.5489199},
+            {1.4636956, -1.5420075, 0.5490234, -0.8233522, 0.2940637},
+    };
+    /**
+     * Level the peaks of speech are brought to, about 16 dB under full scale. With it a voice
+     * came out as loud as in an iPhone's video message recorded next to this phone; the
+     * camcorder microphone path alone recorded the same voice several dB hotter.
+     */
+    private static final float AUDIO_TARGET_LEVEL = 4_900f;
+    /** A quiet room is raised by no more than 6 dB, so its hiss stays where it was. */
+    private static final float AUDIO_MAXIMUM_GAIN = 2f;
+    private static final float AUDIO_MINIMUM_GAIN = 0.1f;
+    /** No sample leaves louder than this, about 7 dB under full scale. */
+    private static final float AUDIO_PEAK_LIMIT = 14_700f;
+    /** Per sample: how fast the measured level rises with the sound, about 5 ms. */
+    private static final float AUDIO_LEVEL_ATTACK = coefficient(0.005f);
+    /** Per sample: how slowly it falls again, about 4 s, so pauses between words do not count. */
+    private static final float AUDIO_LEVEL_RELEASE = coefficient(4f);
+    /** Per sample: the gain is turned down within about 10 ms and back up over about 0.5 s. */
+    private static final float AUDIO_GAIN_DOWN = coefficient(0.01f);
+    private static final float AUDIO_GAIN_UP = coefficient(0.5f);
     private static final long BITRATE_CHECK_INTERVAL_US = 500_000L;
     private static final int AUDIO_BYTES_PER_FRAME = 2;
     private static final int AUDIO_FRAMES_PER_INPUT = 1024;
@@ -66,8 +87,11 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
     private MediaCodec videoCodec;
     private MediaCodec audioCodec;
     private AudioRecord audioRecord;
-    /** Recent peak of the amplified audio, see {@link #amplify}. Audio thread only. */
-    private float audioEnvelope;
+    /** Measured level and current gain of {@link #levelAudio}. Audio thread only. */
+    private float audioLevel = AUDIO_TARGET_LEVEL;
+    private float audioGain = 1f;
+    /** Memory of the {@link #AUDIO_TONE} filters, two values each. Audio thread only. */
+    private final double[][] audioToneState = new double[AUDIO_TONE.length][2];
     private Surface videoInputSurface;
     private Thread videoDrainThread;
     private Thread audioThread;
@@ -347,27 +371,51 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
         videoInputSurface = videoCodec.createInputSurface();
     }
 
+    /** Share of the remaining distance a one-pole smoother covers per sample. */
+    private static float coefficient(float seconds) {
+        return (float) (1.0 - Math.exp(-1.0 / (seconds * AUDIO_SAMPLE_RATE)));
+    }
+
     /**
-     * Applies {@link #AUDIO_GAIN} to the samples just read, which start at the buffer's
-     * position. A sample that would pass {@link #AUDIO_LIMIT} turns the gain down at once and
-     * the gain then recovers gradually, so loud moments are lowered as a whole rather than
-     * clipped.
+     * Voices and levels the samples just read, which start at the buffer's position.
+     *
+     * <p>First the tone filters, see {@link #AUDIO_TONE}. Then an automatic level control: the
+     * level of the sound is followed quickly upwards and slowly downwards, and the gain is
+     * whatever brings that level to {@link #AUDIO_TARGET_LEVEL}, within limits, so a voice ends
+     * up equally loud whether it was recorded hot or faint, and silence is not turned up into
+     * hiss. A sudden loud sound that the gain has not caught up with yet is held at
+     * {@link #AUDIO_PEAK_LIMIT} by turning the gain down at once.
      */
-    private void amplify(@NonNull ByteBuffer buffer, int frames) {
+    private void levelAudio(@NonNull ByteBuffer buffer, int frames) {
         ShortBuffer samples = buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer();
-        float envelope = audioEnvelope;
+        float level = audioLevel;
+        float gain = audioGain;
         for (int i = 0; i < frames; i++) {
-            float value = samples.get(i) * AUDIO_GAIN;
-            float level = Math.abs(value);
-            if (level > envelope) {
-                envelope = level;
-            } else {
-                envelope += (level - envelope) * AUDIO_LIMITER_RELEASE;
+            double filtered = samples.get(i);
+            for (int stage = 0; stage < AUDIO_TONE.length; stage++) {
+                double[] filter = AUDIO_TONE[stage];
+                double[] state = audioToneState[stage];
+                double output = filter[0] * filtered + state[0];
+                state[0] = filter[1] * filtered - filter[3] * output + state[1];
+                state[1] = filter[2] * filtered - filter[4] * output;
+                filtered = output;
             }
-            if (envelope > AUDIO_LIMIT) value *= AUDIO_LIMIT / envelope;
-            samples.put(i, (short) Math.round(value));
+            float sample = (float) filtered;
+            float magnitude = Math.abs(sample);
+            level += (magnitude - level)
+                    * (magnitude > level ? AUDIO_LEVEL_ATTACK : AUDIO_LEVEL_RELEASE);
+            float wanted = AUDIO_TARGET_LEVEL / Math.max(level, 1f);
+            if (wanted > AUDIO_MAXIMUM_GAIN) {
+                wanted = AUDIO_MAXIMUM_GAIN;
+            } else if (wanted < AUDIO_MINIMUM_GAIN) {
+                wanted = AUDIO_MINIMUM_GAIN;
+            }
+            gain += (wanted - gain) * (wanted < gain ? AUDIO_GAIN_DOWN : AUDIO_GAIN_UP);
+            if (magnitude * gain > AUDIO_PEAK_LIMIT) gain = AUDIO_PEAK_LIMIT / magnitude;
+            samples.put(i, (short) Math.round(sample * gain));
         }
-        audioEnvelope = envelope;
+        audioLevel = level;
+        audioGain = gain;
     }
 
     private void createAudioEncoder() throws IOException {
@@ -492,7 +540,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                     continue;
                 }
                 int framesRead = bytesRead / AUDIO_BYTES_PER_FRAME;
-                amplify(buffer, framesRead);
+                levelAudio(buffer, framesRead);
                 if (audioBasePtsUs == Long.MIN_VALUE) {
                     audioBasePtsUs = resolveAudioBasePtsUs(framesRead);
                     diagnostics.log("first audio input: basePtsUs=" + audioBasePtsUs
