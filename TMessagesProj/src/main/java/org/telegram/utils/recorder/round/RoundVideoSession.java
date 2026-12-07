@@ -99,6 +99,66 @@ public final class RoundVideoSession {
         }
     }
 
+    /** How far the dark parts of a video message are brightened. */
+    public enum Shadows {
+        /** The camera's own contrast. */
+        NORMAL(0f),
+        /** Dark areas up to half as bright again. */
+        LIFTED(0.5f),
+        /** Dark areas up to twice as bright. */
+        LIFTED_MORE(1f);
+
+        private final float lift;
+
+        Shadows(float lift) {
+            this.lift = lift;
+        }
+
+        /** Returns the extra gain black receives; it fades to nothing towards white. */
+        public float getLift() {
+            return lift;
+        }
+    }
+
+    /** How strong the colors of a video message are. */
+    public enum ColorStrength {
+        /** The camera's own colors. */
+        NORMAL(1f),
+        SOFTER(0.88f),
+        SOFTEST(0.75f);
+
+        private final float saturation;
+
+        ColorStrength(float saturation) {
+            this.saturation = saturation;
+        }
+
+        /** Returns the saturation, where 1 leaves colors alone and 0 is black and white. */
+        public float getSaturation() {
+            return saturation;
+        }
+    }
+
+    /** How tightly the front camera frames the face. */
+    public enum Framing {
+        /** The whole square the camera offers. */
+        WIDE(1f),
+        CLOSER(1.2f),
+        CLOSE(1.4f),
+        CLOSEST(1.6f);
+
+        private final float zoom;
+
+        Framing(float zoom) {
+            this.zoom = zoom;
+        }
+
+        /** Returns how many times larger the subject appears than with {@link #WIDE}. */
+        public float getZoom() {
+            return zoom;
+        }
+    }
+
     /** Preferred Camera2 source resolution relative to the encoded output. */
     public enum CameraResolution {
         /** Uses a source crop twice the output size. */

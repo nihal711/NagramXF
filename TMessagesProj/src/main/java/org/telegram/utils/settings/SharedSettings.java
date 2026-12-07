@@ -36,6 +36,18 @@ public final class SharedSettings {
     public static final EnumSetting<RoundVideoSession.Brightness> roundVideoBrightness =
         EnumSetting.of("round_video_brightness", RoundVideoSession.Brightness.SLIGHT);
 
+    /** Brightens the dark parts of video messages for a softer look. */
+    public static final EnumSetting<RoundVideoSession.Shadows> roundVideoShadows =
+        EnumSetting.of("round_video_shadows", RoundVideoSession.Shadows.NORMAL);
+
+    /** Tones down the colors of video messages. */
+    public static final EnumSetting<RoundVideoSession.ColorStrength> roundVideoColorStrength =
+        EnumSetting.of("round_video_color_strength", RoundVideoSession.ColorStrength.NORMAL);
+
+    /** Crops the front camera so the face fills more of the circle. */
+    public static final EnumSetting<RoundVideoSession.Framing> roundVideoFraming =
+        EnumSetting.of("round_video_framing", RoundVideoSession.Framing.WIDE);
+
     /** Keeps the other camera streaming while recording so switching cameras is instant. */
     public static final BooleanSetting roundVideoInstantSwitch =
         BooleanSetting.of("round_video_instant_switch", true);

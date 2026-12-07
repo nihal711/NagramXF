@@ -41,12 +41,15 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_BITRATE = 4;
     private static final int ROW_LOW_LIGHT = 5;
     private static final int ROW_BRIGHTNESS = 6;
-    private static final int ROW_INSTANT_SWITCH = 7;
-    private static final int ROW_GENERAL_INFO = 8;
-    private static final int ROW_COMPOSITION_HEADER = 9;
-    private static final int ROW_COMPOSITION = 10;
-    private static final int ROW_COMPOSITION_INFO = 11;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 12 : 9;
+    private static final int ROW_SHADOWS = 7;
+    private static final int ROW_COLOR = 8;
+    private static final int ROW_FRAMING = 9;
+    private static final int ROW_INSTANT_SWITCH = 10;
+    private static final int ROW_GENERAL_INFO = 11;
+    private static final int ROW_COMPOSITION_HEADER = 12;
+    private static final int ROW_COMPOSITION = 13;
+    private static final int ROW_COMPOSITION_INFO = 14;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 15 : 12;
 
     private static final int[] BITRATES = {
             750_000,
@@ -177,6 +180,43 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             RoundVideoSession.Brightness.values()[index]
                     )
             );
+        } else if (position == ROW_SHADOWS) {
+            showChoice(
+                    R.string.RoundVideoShadows,
+                    new CharSequence[]{
+                            shadowsLabel(RoundVideoSession.Shadows.NORMAL),
+                            shadowsLabel(RoundVideoSession.Shadows.LIFTED),
+                            shadowsLabel(RoundVideoSession.Shadows.LIFTED_MORE)
+                    },
+                    index -> SharedSettings.roundVideoShadows.set(
+                            RoundVideoSession.Shadows.values()[index]
+                    )
+            );
+        } else if (position == ROW_COLOR) {
+            showChoice(
+                    R.string.RoundVideoColor,
+                    new CharSequence[]{
+                            colorLabel(RoundVideoSession.ColorStrength.NORMAL),
+                            colorLabel(RoundVideoSession.ColorStrength.SOFTER),
+                            colorLabel(RoundVideoSession.ColorStrength.SOFTEST)
+                    },
+                    index -> SharedSettings.roundVideoColorStrength.set(
+                            RoundVideoSession.ColorStrength.values()[index]
+                    )
+            );
+        } else if (position == ROW_FRAMING) {
+            showChoice(
+                    R.string.RoundVideoFraming,
+                    new CharSequence[]{
+                            framingLabel(RoundVideoSession.Framing.WIDE),
+                            framingLabel(RoundVideoSession.Framing.CLOSER),
+                            framingLabel(RoundVideoSession.Framing.CLOSE),
+                            framingLabel(RoundVideoSession.Framing.CLOSEST)
+                    },
+                    index -> SharedSettings.roundVideoFraming.set(
+                            RoundVideoSession.Framing.values()[index]
+                    )
+            );
         } else if (position == ROW_INSTANT_SWITCH) {
             SharedSettings.roundVideoInstantSwitch.set(!SharedSettings.roundVideoInstantSwitch.get());
             adapter.notifyItemChanged(position);
@@ -236,6 +276,41 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         }
     }
 
+    private static String shadowsLabel(RoundVideoSession.Shadows shadows) {
+        switch (shadows) {
+            case LIFTED:
+                return LocaleController.getString(R.string.RoundVideoShadowsLifted);
+            case LIFTED_MORE:
+                return LocaleController.getString(R.string.RoundVideoShadowsLiftedMore);
+            default:
+                return LocaleController.getString(R.string.RoundVideoShadowsNormal);
+        }
+    }
+
+    private static String colorLabel(RoundVideoSession.ColorStrength strength) {
+        switch (strength) {
+            case SOFTER:
+                return LocaleController.getString(R.string.RoundVideoColorSofter);
+            case SOFTEST:
+                return LocaleController.getString(R.string.RoundVideoColorSoftest);
+            default:
+                return LocaleController.getString(R.string.RoundVideoColorNormal);
+        }
+    }
+
+    private static String framingLabel(RoundVideoSession.Framing framing) {
+        switch (framing) {
+            case CLOSER:
+                return LocaleController.getString(R.string.RoundVideoFramingCloser);
+            case CLOSE:
+                return LocaleController.getString(R.string.RoundVideoFramingClose);
+            case CLOSEST:
+                return LocaleController.getString(R.string.RoundVideoFramingClosest);
+            default:
+                return LocaleController.getString(R.string.RoundVideoFramingWide);
+        }
+    }
+
     private static String cameraResolutionLabel(RoundVideoSession.CameraResolution resolution) {
         if (resolution == RoundVideoSession.CameraResolution.HIGH) {
             return LocaleController.getString(R.string.RoundVideoCameraResolutionHigh);
@@ -266,6 +341,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_BITRATE
                     || position == ROW_LOW_LIGHT
                     || position == ROW_BRIGHTNESS
+                    || position == ROW_SHADOWS
+                    || position == ROW_COLOR
+                    || position == ROW_FRAMING
                     || position == ROW_INSTANT_SWITCH
                     || position == ROW_COMPOSITION;
         }
@@ -346,6 +424,24 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             brightnessLabel(SharedSettings.roundVideoBrightness.get()),
                             true
                     );
+                } else if (position == ROW_SHADOWS) {
+                    cell.setTextAndValue(
+                            LocaleController.getString(R.string.RoundVideoShadows),
+                            shadowsLabel(SharedSettings.roundVideoShadows.get()),
+                            true
+                    );
+                } else if (position == ROW_COLOR) {
+                    cell.setTextAndValue(
+                            LocaleController.getString(R.string.RoundVideoColor),
+                            colorLabel(SharedSettings.roundVideoColorStrength.get()),
+                            true
+                    );
+                } else if (position == ROW_FRAMING) {
+                    cell.setTextAndValue(
+                            LocaleController.getString(R.string.RoundVideoFraming),
+                            framingLabel(SharedSettings.roundVideoFraming.get()),
+                            true
+                    );
                 } else {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoBitrate),
@@ -360,6 +456,8 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoBitrateInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoLowLightInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoBrightnessInfo)
+                        + "\n\n" + LocaleController.getString(R.string.RoundVideoLookInfo)
+                        + "\n\n" + LocaleController.getString(R.string.RoundVideoFramingInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoInstantSwitchInfo)
                         : LocaleController.getString(R.string.RoundVideoCompositionInfo));
             }
