@@ -40,12 +40,13 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_FRAME_RATE = 3;
     private static final int ROW_BITRATE = 4;
     private static final int ROW_LOW_LIGHT = 5;
-    private static final int ROW_INSTANT_SWITCH = 6;
-    private static final int ROW_GENERAL_INFO = 7;
-    private static final int ROW_COMPOSITION_HEADER = 8;
-    private static final int ROW_COMPOSITION = 9;
-    private static final int ROW_COMPOSITION_INFO = 10;
-    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 11 : 8;
+    private static final int ROW_BRIGHTNESS = 6;
+    private static final int ROW_INSTANT_SWITCH = 7;
+    private static final int ROW_GENERAL_INFO = 8;
+    private static final int ROW_COMPOSITION_HEADER = 9;
+    private static final int ROW_COMPOSITION = 10;
+    private static final int ROW_COMPOSITION_INFO = 11;
+    private static final int ROW_COUNT = BuildConfig.DEBUG_PRIVATE_VERSION ? 12 : 9;
 
     private static final int[] BITRATES = {
             750_000,
@@ -163,6 +164,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             RoundVideoSession.LowLight.values()[index]
                     )
             );
+        } else if (position == ROW_BRIGHTNESS) {
+            showChoice(
+                    R.string.RoundVideoBrightness,
+                    new CharSequence[]{
+                            brightnessLabel(RoundVideoSession.Brightness.NORMAL),
+                            brightnessLabel(RoundVideoSession.Brightness.SLIGHT),
+                            brightnessLabel(RoundVideoSession.Brightness.BRIGHTER),
+                            brightnessLabel(RoundVideoSession.Brightness.BRIGHTEST)
+                    },
+                    index -> SharedSettings.roundVideoBrightness.set(
+                            RoundVideoSession.Brightness.values()[index]
+                    )
+            );
         } else if (position == ROW_INSTANT_SWITCH) {
             SharedSettings.roundVideoInstantSwitch.set(!SharedSettings.roundVideoInstantSwitch.get());
             adapter.notifyItemChanged(position);
@@ -209,6 +223,19 @@ public class RoundVideoSettingsActivity extends BaseFragment {
         }
     }
 
+    private static String brightnessLabel(RoundVideoSession.Brightness brightness) {
+        switch (brightness) {
+            case SLIGHT:
+                return LocaleController.getString(R.string.RoundVideoBrightnessSlight);
+            case BRIGHTER:
+                return LocaleController.getString(R.string.RoundVideoBrightnessBrighter);
+            case BRIGHTEST:
+                return LocaleController.getString(R.string.RoundVideoBrightnessBrightest);
+            default:
+                return LocaleController.getString(R.string.RoundVideoBrightnessNormal);
+        }
+    }
+
     private static String cameraResolutionLabel(RoundVideoSession.CameraResolution resolution) {
         if (resolution == RoundVideoSession.CameraResolution.HIGH) {
             return LocaleController.getString(R.string.RoundVideoCameraResolutionHigh);
@@ -238,6 +265,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_FRAME_RATE
                     || position == ROW_BITRATE
                     || position == ROW_LOW_LIGHT
+                    || position == ROW_BRIGHTNESS
                     || position == ROW_INSTANT_SWITCH
                     || position == ROW_COMPOSITION;
         }
@@ -312,6 +340,12 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                             lowLightLabel(SharedSettings.roundVideoLowLight.get()),
                             true
                     );
+                } else if (position == ROW_BRIGHTNESS) {
+                    cell.setTextAndValue(
+                            LocaleController.getString(R.string.RoundVideoBrightness),
+                            brightnessLabel(SharedSettings.roundVideoBrightness.get()),
+                            true
+                    );
                 } else {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoBitrate),
@@ -325,6 +359,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                         ? LocaleController.getString(R.string.RoundVideoGeneralInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoBitrateInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoLowLightInfo)
+                        + "\n\n" + LocaleController.getString(R.string.RoundVideoBrightnessInfo)
                         + "\n\n" + LocaleController.getString(R.string.RoundVideoInstantSwitchInfo)
                         : LocaleController.getString(R.string.RoundVideoCompositionInfo));
             }
