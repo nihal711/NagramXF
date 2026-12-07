@@ -99,24 +99,41 @@ public final class RoundVideoSession {
         }
     }
 
-    /** How far the dark and middle tones of a video message are brightened. */
+    /**
+     * How bright the dark and middle tones of a video message are made. The recorder measures the
+     * camera picture while it records and brightens it only as far as the level's target needs,
+     * so a picture that is already bright enough is left alone.
+     */
     public enum Shadows {
-        /** The camera's own contrast. */
-        NORMAL(0f),
-        /** About half of {@link #LIFTED_MORE}. */
-        LIFTED(0.75f),
-        /** Dark tones about twice as bright, middle tones about half as bright again. */
-        LIFTED_MORE(1.5f);
+        /** The camera's own exposure and contrast. */
+        NORMAL(0f, 0f),
+        /** About half way to {@link #LIFTED_MORE}. */
+        LIFTED(0.37f, 0.7f),
+        /**
+         * The average brightness an iPhone front camera settles on, measured on clips recorded
+         * side by side with this recorder.
+         */
+        LIFTED_MORE(0.418f, 1.4f);
 
-        private final float lift;
+        private final float targetLuma;
+        private final float maximumLift;
 
-        Shadows(float lift) {
-            this.lift = lift;
+        Shadows(float targetLuma, float maximumLift) {
+            this.targetLuma = targetLuma;
+            this.maximumLift = maximumLift;
         }
 
-        /** Returns the strength of the tone curve, see RoundVideoOverlayRenderer#gradeFunction. */
-        public float getLift() {
-            return lift;
+        /** Returns the average brightness aimed for inside the circle, from 0 to 1. */
+        public float getTargetLuma() {
+            return targetLuma;
+        }
+
+        /**
+         * Returns the strongest tone curve allowed, see RoundVideoOverlayRenderer#gradeFunction.
+         * Zero turns the curve off.
+         */
+        public float getMaximumLift() {
+            return maximumLift;
         }
     }
 
@@ -124,8 +141,8 @@ public final class RoundVideoSession {
     public enum ColorStrength {
         /** The camera's own colors. */
         NORMAL(1f),
-        SOFTER(0.88f),
-        SOFTEST(0.75f);
+        SOFTER(0.93f),
+        SOFTEST(0.87f);
 
         private final float saturation;
 
@@ -139,28 +156,39 @@ public final class RoundVideoSession {
         }
     }
 
-    /** How far the white balance of a video message is moved towards yellow. */
+    /**
+     * How far the white balance of a video message is moved towards yellow. Red and blue are
+     * both lowered against green, blue further, and the three factors are scaled together so
+     * that a grey keeps its brightness.
+     */
     public enum Warmth {
         /** The camera's own white balance. */
-        NORMAL(1f, 1f),
-        SLIGHT(1.01f, 0.97f),
-        WARMER(1.02f, 0.94f),
-        WARMEST(1.04f, 0.9f);
+        NORMAL(1f, 1f, 1f),
+        SLIGHT(0.989f, 1.01f, 0.979f),
+        WARMER(0.978f, 1.019f, 0.958f),
+        WARMEST(0.972f, 1.03f, 0.925f);
 
         private final float redGain;
+        private final float greenGain;
         private final float blueGain;
 
-        Warmth(float redGain, float blueGain) {
+        Warmth(float redGain, float greenGain, float blueGain) {
             this.redGain = redGain;
+            this.greenGain = greenGain;
             this.blueGain = blueGain;
         }
 
-        /** Returns the factor red is multiplied by; green is left alone. */
+        /** Returns the factor red is multiplied by. */
         public float getRedGain() {
             return redGain;
         }
 
-        /** Returns the factor blue is multiplied by; green is left alone. */
+        /** Returns the factor green is multiplied by. */
+        public float getGreenGain() {
+            return greenGain;
+        }
+
+        /** Returns the factor blue is multiplied by. */
         public float getBlueGain() {
             return blueGain;
         }
@@ -171,7 +199,8 @@ public final class RoundVideoSession {
         /** The whole square the camera offers. */
         WIDE(1f),
         CLOSER(1.2f),
-        CLOSE(1.4f),
+        /** The framing of an iPhone front camera, measured on clips recorded side by side. */
+        CLOSE(1.32f),
         CLOSEST(1.6f);
 
         private final float zoom;

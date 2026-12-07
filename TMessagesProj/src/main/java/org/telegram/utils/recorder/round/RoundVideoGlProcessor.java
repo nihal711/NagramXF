@@ -677,6 +677,7 @@ final class RoundVideoGlProcessor {
                         + ", elapsedMs=" + elapsedMs(glStartedNs));
             }
             if (secondary != secondaryInputActive) return;
+            overlayRenderer.meter(cameraTexture, matrix, SystemClock.elapsedRealtimeNanos());
             if (!recordingStarted) {
                 renderPreviewAndNotify(cameraTexture, matrix);
                 Runnable listener = firstFrameListener;
