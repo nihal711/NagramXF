@@ -191,7 +191,9 @@
     <string name="AIChatServiceModel">모델</string>
     <string name="AIChatServiceKey">API 키</string>
     <string name="AIChatProtocol">프로토콜</string>
-    <string name="AIChatProvider">제공자</string>
+    <string name="AIChatProvider">서비스 제공업체</string>
+    <string name="AIChatProviderInfo">언어 모델과 상호작용할 적절한 서비스를 선택하세요.</string>
+    <string name="AIChatServiceInfo">서비스 정보</string>
     <string name="AIChatCustomProviderInfo">OpenAI 호환 엔드포인트를 직접 입력하세요.</string>
     <string name="AIChatFetchModels">모델 목록 불러오기</string>
     <string name="AIChatTestConnection">연결 테스트</string>

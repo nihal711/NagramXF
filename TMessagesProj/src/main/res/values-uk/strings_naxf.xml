@@ -197,7 +197,9 @@
     <string name="AIChatServiceModel">Модель</string>
     <string name="AIChatServiceKey">API-ключ</string>
     <string name="AIChatProtocol">Протокол</string>
-    <string name="AIChatProvider">Провайдер</string>
+    <string name="AIChatProvider">Постачальник послуг</string>
+    <string name="AIChatProviderInfo">Виберіть відповідний сервіс для взаємодії з мовними моделями.</string>
+    <string name="AIChatServiceInfo">Інформація про сервіс</string>
     <string name="AIChatCustomProviderInfo">Введіть свою кінцеву точку, сумісну з OpenAI</string>
     <string name="AIChatFetchModels">Отримати список моделей</string>
     <string name="AIChatTestConnection">Перевірити підключення</string>

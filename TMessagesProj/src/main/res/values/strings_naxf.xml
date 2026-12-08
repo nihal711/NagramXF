@@ -197,7 +197,9 @@
     <string name="AIChatServiceModel">Model</string>
     <string name="AIChatServiceKey">API Key</string>
     <string name="AIChatProtocol">Protocol</string>
-    <string name="AIChatProvider">Provider</string>
+    <string name="AIChatProvider">Service Provider</string>
+    <string name="AIChatProviderInfo">Choose a suitable service to interact with language models.</string>
+    <string name="AIChatServiceInfo">Service Information</string>
     <string name="AIChatCustomProviderInfo">Enter your own OpenAI-compatible endpoint</string>
     <string name="AIChatFetchModels">Fetch Models</string>
     <string name="AIChatTestConnection">Test Connection</string>

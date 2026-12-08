@@ -190,7 +190,9 @@
     <string name="AIChatServiceModel">模型</string>
     <string name="AIChatServiceKey">API 密钥</string>
     <string name="AIChatProtocol">协议</string>
-    <string name="AIChatProvider">渠道</string>
+    <string name="AIChatProvider">服务提供商</string>
+    <string name="AIChatProviderInfo">选择适当的服务以与语言模型交互。</string>
+    <string name="AIChatServiceInfo">服务信息</string>
     <string name="AIChatCustomProviderInfo">输入自定义 OpenAI 兼容端点</string>
     <string name="AIChatFetchModels">获取模型列表</string>
     <string name="AIChatTestConnection">测试连接</string>

@@ -254,7 +254,9 @@
     <string name="AIChatServiceModel">モデル</string>
     <string name="AIChatServiceKey">API キー</string>
     <string name="AIChatProtocol">プロトコル</string>
-    <string name="AIChatProvider">プロバイダー</string>
+    <string name="AIChatProvider">サービスプロバイダー</string>
+    <string name="AIChatProviderInfo">言語モデルとやり取りする適切なサービスを選択してください。</string>
+    <string name="AIChatServiceInfo">サービス情報</string>
     <string name="AIChatCustomProviderInfo">独自の OpenAI 互換エンドポイントを入力</string>
     <string name="AIChatFetchModels">モデル一覧を取得</string>
     <string name="AIChatTestConnection">接続テスト</string>
