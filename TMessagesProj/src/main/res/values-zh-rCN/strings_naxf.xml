@@ -219,14 +219,12 @@
     <string name="AIChatSearchProviderFirecrawl">Firecrawl</string>
     <string name="AIChatSearchProviderKeenable">Keenable</string>
     <string name="AIChatSearchProviderParallel">Parallel</string>
-    <string name="AIChatSearchProviderInfo">选择搜索词发送到哪里。每种方式都可以不填密钥使用，只是各自有额度限制。</string>
     <string name="AIChatSearchApiKey">%1$s API 密钥</string>
     <string name="AIChatSearchApiKeyConfigured">已配置</string>
-    <string name="AIChatSearchApiKeyKeyless">未填写，使用免密钥模式</string>
+    <string name="AIChatSearchApiKeyKeyless">无</string>
     <string name="AIChatSearchApiKeyInfo">密钥是可选的：不填时以免密钥模式使用 %1$s。密钥仅保存在此设备上，只发送给 %1$s。</string>
     <string name="AIChatSearchKeyInvalid">已保存的搜索 API 密钥无效，请在 AI 聊天设置中更新。</string>
     <string name="AIChatSearchKeyInvalidInput">API 密钥格式无效，请使用 1-256 个不含空格的可见 ASCII 字符。</string>
-    <string name="AIChatWebSearchDisclosure">仅限本次生成：模型可根据提示词构造搜索词并发送给 %1$s。请勿输入隐私信息。本次不会向模型发送以往对话。</string>
     <string name="AIChatWebSearching">正在联网搜索…</string>
     <string name="AIChatWebSearchSources">搜索结果</string>
     <string name="AIChatWebSearchUnavailable">联网搜索需要支持工具调用且使用 HTTPS 的兼容模型。</string>

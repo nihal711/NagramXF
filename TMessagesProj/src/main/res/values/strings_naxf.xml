@@ -225,14 +225,12 @@
     <string name="AIChatSearchProviderFirecrawl">Firecrawl</string>
     <string name="AIChatSearchProviderKeenable">Keenable</string>
     <string name="AIChatSearchProviderParallel">Parallel</string>
-    <string name="AIChatSearchProviderInfo">Choose where search terms are sent. Every provider also works without a key, with its own limits.</string>
     <string name="AIChatSearchApiKey">%1$s API key</string>
     <string name="AIChatSearchApiKeyConfigured">Configured</string>
-    <string name="AIChatSearchApiKeyKeyless">Not set, using keyless mode</string>
+    <string name="AIChatSearchApiKeyKeyless">None</string>
     <string name="AIChatSearchApiKeyInfo">The key is optional: without one, %1$s is used in keyless mode. The key stays on this device and is sent only to %1$s.</string>
     <string name="AIChatSearchKeyInvalid">The saved search API key is invalid. Update it in AI Chat settings.</string>
     <string name="AIChatSearchKeyInvalidInput">The API key format is invalid. Use 1-256 printable ASCII characters without spaces.</string>
-    <string name="AIChatWebSearchDisclosure">For this request, the model can send search terms based on your prompt to %1$s. Do not include private information. Earlier conversation turns are not sent to the model for this request.</string>
     <string name="AIChatWebSearching">Searching the web…</string>
     <string name="AIChatWebSearchSources">Search results</string>
     <string name="AIChatWebSearchUnavailable">Web search requires a compatible model with tool calling over HTTPS.</string>

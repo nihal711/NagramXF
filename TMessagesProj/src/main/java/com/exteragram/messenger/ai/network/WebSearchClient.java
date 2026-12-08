@@ -8,6 +8,8 @@ import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 
+import org.telegram.messenger.FileLog;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.StringReader;
@@ -28,6 +30,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.BufferedSource;
+import tw.nekomimi.nekogram.utils.HttpClient;
 
 /**
  * Runs a web search against the provider selected by the user and normalizes the
@@ -44,7 +47,7 @@ public final class WebSearchClient {
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final int MAX_QUERY_CHARS = 300;
-    private static final int MAX_RESPONSE_BYTES = 256 * 1024;
+    private static final int MAX_RESPONSE_BYTES = 512 * 1024;
     private static final int MAX_RESULTS = 4;
     private static final int MAX_TITLE_CHARS = 160;
     private static final int MAX_SNIPPET_CHARS = 600;
@@ -52,12 +55,29 @@ public final class WebSearchClient {
     private static final int MAX_WALK_NODES = 4000;
     private static final int MAX_TEXT_BLOCKS = 8;
 
-    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .callTimeout(20, TimeUnit.SECONDS)
-            .build();
+    private static volatile OkHttpClient client;
+
+    private static OkHttpClient getClient() {
+        OkHttpClient c = client;
+        if (c == null) {
+            synchronized (WebSearchClient.class) {
+                c = client;
+                if (c == null) {
+                    c = HttpClient.INSTANCE.getLlmStreamInstance().newBuilder()
+                            .followRedirects(false)
+                            .followSslRedirects(false)
+                            .retryOnConnectionFailure(false)
+                            .connectTimeout(15, TimeUnit.SECONDS)
+                            .readTimeout(25, TimeUnit.SECONDS)
+                            .writeTimeout(15, TimeUnit.SECONDS)
+                            .callTimeout(30, TimeUnit.SECONDS)
+                            .build();
+                    client = c;
+                }
+            }
+        }
+        return c;
+    }
 
     private WebSearchClient() {}
 
@@ -172,13 +192,14 @@ public final class WebSearchClient {
                     .build();
         }
 
-        Call call = CLIENT.newCall(request);
+        Call call = getClient().newCall(request);
         if (!register.test(call)) {
             call.cancel();
             throw new InterruptedIOException("Search cancelled");
         }
         try (Response response = execute(call)) {
             if (!response.isSuccessful()) {
+                FileLog.e("WebSearchClient provider=" + provider + " HTTP " + response.code());
                 throw new IOException("Search failed (HTTP " + response.code() + ")");
             }
             return parseResults(readBody(response.body(), call));
@@ -272,11 +293,11 @@ public final class WebSearchClient {
             results.add(result);
             sources.add(new ExaSearchClient.Source(title, url));
         }
-        if (sources.isEmpty()) {
-            throw new IOException("Search returned no usable results");
-        }
         JsonObject toolResult = new JsonObject();
         toolResult.add("results", results);
+        if (sources.isEmpty()) {
+            toolResult.addProperty("note", "No web results found for this query.");
+        }
         return new ExaSearchClient.Result(toolResult.toString(), Collections.unmodifiableList(sources));
     }
 

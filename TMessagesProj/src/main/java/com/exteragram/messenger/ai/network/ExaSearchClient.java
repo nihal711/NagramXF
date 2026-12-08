@@ -31,12 +31,13 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.BufferedSink;
 import okio.BufferedSource;
+import tw.nekomimi.nekogram.utils.HttpClient;
 
 public final class ExaSearchClient {
     private static final String ENDPOINT = "https://api.exa.ai/search";
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final int MAX_QUERY_CHARS = 300;
-    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private static final int MAX_RESPONSE_BYTES = 256 * 1024;
     private static final int MAX_RESULTS = 4;
     private static final int MAX_TITLE_CHARS = 160;
     private static final int MAX_SNIPPET_CHARS = 600;
@@ -45,12 +46,29 @@ public final class ExaSearchClient {
     private static final Pattern DNS_HOST = Pattern.compile(
             "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])");
 
-    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .callTimeout(12, TimeUnit.SECONDS)
-            .build();
+    private static volatile OkHttpClient client;
+
+    private static OkHttpClient getClient() {
+        OkHttpClient c = client;
+        if (c == null) {
+            synchronized (ExaSearchClient.class) {
+                c = client;
+                if (c == null) {
+                    c = HttpClient.INSTANCE.getLlmStreamInstance().newBuilder()
+                            .followRedirects(false)
+                            .followSslRedirects(false)
+                            .retryOnConnectionFailure(false)
+                            .connectTimeout(15, TimeUnit.SECONDS)
+                            .readTimeout(20, TimeUnit.SECONDS)
+                            .writeTimeout(15, TimeUnit.SECONDS)
+                            .callTimeout(25, TimeUnit.SECONDS)
+                            .build();
+                    client = c;
+                }
+            }
+        }
+        return c;
+    }
 
     public record Source(String title, String url) {}
 
@@ -103,7 +121,7 @@ public final class ExaSearchClient {
                     }
                 })
                 .build();
-        Call call = CLIENT.newCall(request);
+        Call call = getClient().newCall(request);
         if (!register.test(call)) {
             call.cancel();
             throw new InterruptedIOException("Exa search cancelled");

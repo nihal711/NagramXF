@@ -487,7 +487,6 @@ public abstract class ResponseAlert extends BottomSheet implements NotificationC
         stopThinking();
         loadingTextView.setText(Emoji.replaceEmoji(prompt, loadingTextView.getPaint().getFontMetricsInt(), true));
         final boolean webSearch = allowWebSearch;
-        allowWebSearch = false;
         if (AiController.getInstance().getSelected().isReasoningEnabled() && AiConfig.responseStreaming) {
             showThinking();
         }
@@ -730,19 +729,26 @@ public abstract class ResponseAlert extends BottomSheet implements NotificationC
 
     private static class PaddedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         private final Context mContext;
+        private final FrameLayout mainContainer;
         private View mMainView;
-        private int mainViewType = 1;
 
         public PaddedAdapter(Context context, View view) {
             this.mContext = context;
-            this.mMainView = view;
+            this.mainContainer = new FrameLayout(context);
+            this.mainContainer.setLayoutParams(new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            updateMainView(view);
         }
 
         public void updateMainView(View view) {
-            if (mMainView == view) return;
-            mainViewType++;
+            if (view == null || mMainView == view) return;
             mMainView = view;
-            notifyItemChanged(1);
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            mainContainer.removeAllViews();
+            mainContainer.addView(view, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
 
         @Override
@@ -752,7 +758,7 @@ public abstract class ResponseAlert extends BottomSheet implements NotificationC
 
         @Override
         public int getItemViewType(int position) {
-            return position == 0 ? 0 : mainViewType;
+            return position == 0 ? 0 : 1;
         }
 
         @NonNull
@@ -769,7 +775,10 @@ public abstract class ResponseAlert extends BottomSheet implements NotificationC
                 };
                 return new RecyclerListView.Holder(spacer);
             }
-            return new RecyclerListView.Holder(mMainView);
+            if (mainContainer.getParent() instanceof ViewGroup) {
+                ((ViewGroup) mainContainer.getParent()).removeView(mainContainer);
+            }
+            return new RecyclerListView.Holder(mainContainer);
         }
 
         @Override

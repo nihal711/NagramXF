@@ -283,14 +283,12 @@
     <string name="AIChatSearchProviderFirecrawl">Firecrawl</string>
     <string name="AIChatSearchProviderKeenable">Keenable</string>
     <string name="AIChatSearchProviderParallel">Parallel</string>
-    <string name="AIChatSearchProviderInfo">検索語の送信先を選択します。どのエンジンもキーなしで利用できますが、それぞれ利用上限があります。</string>
     <string name="AIChatSearchApiKey">%1$s API キー</string>
     <string name="AIChatSearchApiKeyConfigured">設定済み</string>
-    <string name="AIChatSearchApiKeyKeyless">未設定（キーなしモード）</string>
+    <string name="AIChatSearchApiKeyKeyless">なし</string>
     <string name="AIChatSearchApiKeyInfo">キーは任意です。設定しない場合は %1$s をキーなしモードで利用します。キーはこの端末に保存され、%1$s にのみ送信されます。</string>
     <string name="AIChatSearchKeyInvalid">保存された検索 API キーが無効です。AI チャットの設定で更新してください。</string>
     <string name="AIChatSearchKeyInvalidInput">API キーの形式が無効です。空白を含まない 1〜256 文字の印字可能な ASCII 文字を使用してください。</string>
-    <string name="AIChatWebSearchDisclosure">今回の生成に限り、モデルはプロンプトに基づく検索語を %1$s に送信できます。個人情報は入力しないでください。過去の会話は今回モデルに送信されません。</string>
     <string name="AIChatWebSearching">ウェブを検索中…</string>
     <string name="AIChatWebSearchSources">検索結果</string>
     <string name="AIChatWebSearchUnavailable">ウェブ検索には、HTTPS 経由でツール呼び出しに対応するモデルが必要です。</string>

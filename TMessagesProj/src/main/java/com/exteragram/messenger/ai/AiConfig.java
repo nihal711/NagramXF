@@ -38,6 +38,7 @@ public abstract class AiConfig {
     public static final ConfigItem showResponseOnlyConfig = new ConfigItem("aiChat_showResponseOnly", ConfigItem.configTypeBool, false);
     public static final ConfigItem insertAsQuoteConfig = new ConfigItem("aiChat_insertAsQuote", ConfigItem.configTypeBool, true);
     public static final ConfigItem temperatureConfig = new ConfigItem("aiChat_temperature", ConfigItem.configTypeInt, 10);
+    public static final ConfigItem webSearchConfig = new ConfigItem("aiChat_webSearch", ConfigItem.configTypeBool, false);
     public static final ConfigItem searchProviderConfig = new ConfigItem("aiChat_searchProvider", ConfigItem.configTypeInt, 0);
 
 
@@ -49,6 +50,7 @@ public abstract class AiConfig {
     public static boolean showResponseOnly;
     public static boolean insertAsQuote;
     public static int temperature;
+    public static boolean webSearch;
     public static int searchProvider;
 
     private static boolean configLoaded;
@@ -71,6 +73,7 @@ public abstract class AiConfig {
             showResponseOnlyConfig.value = nekoPrefs.getBoolean(showResponseOnlyConfig.key, (boolean) showResponseOnlyConfig.defaultValue);
             insertAsQuoteConfig.value = nekoPrefs.getBoolean(insertAsQuoteConfig.key, (boolean) insertAsQuoteConfig.defaultValue);
             temperatureConfig.value = nekoPrefs.getInt(temperatureConfig.key, (int) temperatureConfig.defaultValue);
+            webSearchConfig.value = nekoPrefs.getBoolean(webSearchConfig.key, (boolean) webSearchConfig.defaultValue);
             searchProviderConfig.value = nekoPrefs.getInt(searchProviderConfig.key, (int) searchProviderConfig.defaultValue);
 
             saveHistory = saveHistoryConfig.Bool();
@@ -79,6 +82,7 @@ public abstract class AiConfig {
             showResponseOnly = showResponseOnlyConfig.Bool();
             insertAsQuote = insertAsQuoteConfig.Bool();
             temperature = temperatureConfig.Int();
+            webSearch = webSearchConfig.Bool();
             searchProvider = searchProviderConfig.Int();
 
             configLoaded = true;
@@ -92,6 +96,7 @@ public abstract class AiConfig {
         showResponseOnly = showResponseOnlyConfig.Bool();
         insertAsQuote = insertAsQuoteConfig.Bool();
         temperature = temperatureConfig.Int();
+        webSearch = webSearchConfig.Bool();
         searchProvider = searchProviderConfig.Int();
     }
 

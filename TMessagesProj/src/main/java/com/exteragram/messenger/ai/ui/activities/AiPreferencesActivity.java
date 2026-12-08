@@ -52,8 +52,9 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
     private static final int SHOW_RESPONSE_ONLY = 9;
     private static final int INSERT_AS_QUOTE = 10;
     private static final int TEMPERATURE = 11;
-    private static final int SEARCH_PROVIDER = 12;
-    private static final int SEARCH_KEY = 13;
+    private static final int WEB_SEARCH_ENABLED = 12;
+    private static final int SEARCH_PROVIDER = 13;
+    private static final int SEARCH_KEY = 14;
 
     private static final int[] SEARCH_PROVIDER_NAMES = {
             R.string.AIChatSearchProviderExa,
@@ -141,12 +142,22 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatWebSearch)));
-        items.add(UItem.asSettingsCell(SEARCH_PROVIDER, R.drawable.msg_search, LocaleController.getString(R.string.AIChatSearchProvider), getSearchProviderName(getSearchProvider())));
-        UItem searchKey = UItem.asSettingsCell(SEARCH_KEY, R.drawable.msg_secret, LocaleController.formatString(R.string.AIChatSearchApiKey, getSearchProviderName(getSearchProvider())),
-                LocaleController.getString(AiSearchKeyStore.isConfigured(getContext(), getSearchProvider()) ? R.string.AIChatSearchApiKeyConfigured : R.string.AIChatSearchApiKeyKeyless));
-        searchKey.hideDivider = true;
-        items.add(searchKey);
-        items.add(UItem.asShadow(LocaleController.getString(R.string.AIChatSearchProviderInfo)));
+        boolean webSearchEnabled = AiConfig.webSearchConfig.Bool();
+        UItem webSearchToggle = UItem.asCheck(WEB_SEARCH_ENABLED, LocaleController.getString(R.string.AIChatWebSearch)).setChecked(webSearchEnabled);
+        if (!webSearchEnabled) {
+            webSearchToggle.hideDivider = true;
+        }
+        items.add(webSearchToggle);
+        if (webSearchEnabled) {
+            int searchProvider = getSearchProvider();
+            String providerName = getSearchProviderName(searchProvider);
+            items.add(UItem.asSettingsCell(SEARCH_PROVIDER, LocaleController.getString(R.string.AIChatSearchProvider), providerName));
+            UItem searchKey = UItem.asSettingsCell(SEARCH_KEY, LocaleController.formatString(R.string.AIChatSearchApiKey, providerName),
+                    LocaleController.getString(AiSearchKeyStore.isConfigured(getContext(), searchProvider) ? R.string.AIChatSearchApiKeyConfigured : R.string.AIChatSearchApiKeyKeyless));
+            searchKey.hideDivider = true;
+            items.add(searchKey);
+        }
+        items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatTemperature)));
         UItem temperature = UItem.asIntSlideView(1, 0, AiConfig.temperatureConfig.Int(), 20, this::formatTemperature, value -> {
@@ -218,6 +229,9 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
             case INSERT_AS_QUOTE:
                 toggle(AiConfig.insertAsQuoteConfig);
                 return;
+            case WEB_SEARCH_ENABLED:
+                toggle(AiConfig.webSearchConfig);
+                return;
             case SEARCH_PROVIDER:
                 selectSearchProvider(view);
                 return;
@@ -282,6 +296,7 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
         FrameLayout field = new FrameLayout(context);
         field.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, android.view.Gravity.TOP, 24, 0, 24, 0));
         content.addView(field, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
+        final AlertDialog[] dialogRef = new AlertDialog[1];
         TextView notice = new TextView(context);
         notice.setTextSize(13);
         notice.setTextColor(getThemedColor(Theme.key_dialogTextGray2));
@@ -293,7 +308,12 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
                 LocaleController.formatString(R.string.AIChatSearchApiKeyInfo, providerName)
                         + "\n**" + LocaleController.getString(R.string.HowToObtain) + "**",
                 -1, AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD,
-                () -> Browser.openUrl(context, SEARCH_KEY_URLS[provider]), getResourceProvider()));
+                () -> {
+                    if (dialogRef[0] != null) {
+                        dialogRef[0].dismiss();
+                    }
+                    Browser.openUrl(context, SEARCH_KEY_URLS[provider]);
+                }, getResourceProvider()));
         notice.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(4), AndroidUtilities.dp(24), 0);
         content.addView(notice, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider())
@@ -315,6 +335,7 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
             builder.setNeutralButton(LocaleController.getString(R.string.Remove), (dialog, which) -> updateSearchKey(context, provider, null, dialog::dismiss));
         }
         AlertDialog dialog = builder.create();
+        dialogRef[0] = dialog;
         dialog.setDismissDialogByButtons(false);
         dialog.setFocusable(true);
         showDialog(dialog);

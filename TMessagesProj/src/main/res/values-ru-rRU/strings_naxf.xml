@@ -281,14 +281,12 @@
     <string name="AIChatSearchProviderFirecrawl">Firecrawl</string>
     <string name="AIChatSearchProviderKeenable">Keenable</string>
     <string name="AIChatSearchProviderParallel">Parallel</string>
-    <string name="AIChatSearchProviderInfo">Выберите, куда отправляются поисковые фразы. Каждая служба работает и без ключа, но со своими лимитами.</string>
     <string name="AIChatSearchApiKey">API-ключ %1$s</string>
     <string name="AIChatSearchApiKeyConfigured">Настроен</string>
-    <string name="AIChatSearchApiKeyKeyless">Не указан, используется режим без ключа</string>
+    <string name="AIChatSearchApiKeyKeyless">Нет</string>
     <string name="AIChatSearchApiKeyInfo">Ключ необязателен: без него %1$s используется в режиме без ключа. Ключ хранится на этом устройстве и отправляется только в %1$s.</string>
     <string name="AIChatSearchKeyInvalid">Сохранённый API-ключ поиска недействителен. Обновите его в настройках ИИ-чата.</string>
     <string name="AIChatSearchKeyInvalidInput">Недопустимый формат API-ключа. Используйте от 1 до 256 печатных ASCII-символов без пробелов.</string>
-    <string name="AIChatWebSearchDisclosure">Для этого запроса модель может отправить в %1$s поисковые фразы на основе вашего запроса. Не вводите личные данные. Предыдущие сообщения модели не отправляются.</string>
     <string name="AIChatWebSearching">Поиск в интернете…</string>
     <string name="AIChatWebSearchSources">Результаты поиска</string>
     <string name="AIChatWebSearchUnavailable">Для поиска в интернете нужна модель, поддерживающая вызов инструментов через HTTPS.</string>

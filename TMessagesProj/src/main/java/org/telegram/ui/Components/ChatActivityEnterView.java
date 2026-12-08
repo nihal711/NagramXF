@@ -8167,11 +8167,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                 Client aiClient = new Client.Builder().account(currentAccount).build();
                 boolean canOfferWebSearch = canUseAiWebSearchInChat();
                 ResponseAlert.showAlert(parentFragment, aiClient, getEditField().getText().toString(), null, AiConfig.saveHistory, false,
-                        canOfferWebSearch, false, null, () -> {}, (prompt, response, rich) ->
+                        canOfferWebSearch, canOfferWebSearch && AiConfig.webSearch, null, () -> {}, (prompt, response, rich) ->
                                 insertAiResponse(prompt, response, rich)).setDimBehind(true);
             }, v -> {
-                if (!canUseAiWebSearchInChat()
-                        || AiController.getInstance().getSelected().getProtocol() != Service.PROTOCOL_OPENAI) return false;
+                if (!canUseAiWebSearchInChat()) return false;
                 String input = getEditField().getText().toString();
                 if (messageSendPreview != null) {
                     messageSendPreview.dismiss(false);
