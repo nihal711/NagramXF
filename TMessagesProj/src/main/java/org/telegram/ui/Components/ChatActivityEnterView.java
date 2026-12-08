@@ -252,7 +252,6 @@ import xyz.nextalone.nagram.NaConfig;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
-import com.exteragram.messenger.ai.AiSearchKeyStore;
 import com.exteragram.messenger.ai.data.Service;
 import com.exteragram.messenger.ai.network.Client;
 import com.exteragram.messenger.ai.ui.GenerateFromMessageBottomSheet;
@@ -8171,7 +8170,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                         canOfferWebSearch, false, null, () -> {}, (prompt, response, rich) ->
                                 insertAiResponse(prompt, response, rich)).setDimBehind(true);
             }, v -> {
-                if (!canUseAiWebSearchInChat() || !AiSearchKeyStore.isConfigured(getContext())
+                if (!canUseAiWebSearchInChat()
                         || AiController.getInstance().getSelected().getProtocol() != Service.PROTOCOL_OPENAI) return false;
                 String input = getEditField().getText().toString();
                 if (messageSendPreview != null) {

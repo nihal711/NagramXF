@@ -62,7 +62,7 @@ public final class ExaSearchClient {
         if (query == null || query.length() > MAX_QUERY_CHARS || query.trim().isEmpty()) {
             throw new IllegalArgumentException("Invalid Exa search query");
         }
-        if (!validApiKey(apiKey)) {
+        if (!isValidApiKey(apiKey)) {
             throw new IllegalArgumentException("Invalid Exa API key");
         }
 
@@ -117,7 +117,7 @@ public final class ExaSearchClient {
         }
     }
 
-    private static boolean validApiKey(String key) {
+    static boolean isValidApiKey(String key) {
         if (key == null || key.isEmpty() || key.length() > 256) {
             return false;
         }
@@ -214,7 +214,7 @@ public final class ExaSearchClient {
         return new Result(toolResult.toString(), Collections.unmodifiableList(sources));
     }
 
-    private static HttpUrl publicHttpsUrl(String url) {
+    static HttpUrl publicHttpsUrl(String url) {
         if (url.length() > MAX_URL_CHARS || !url.regionMatches(true, 0, "https://", 0, 8)) {
             return null;
         }
@@ -274,12 +274,12 @@ public final class ExaSearchClient {
         return snippet.toString();
     }
 
-    private static String stringValue(JsonElement element) {
+    static String stringValue(JsonElement element) {
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()
                 ? element.getAsString() : "";
     }
 
-    private static String boundedText(String text, int maxChars) {
+    static String boundedText(String text, int maxChars) {
         StringBuilder result = new StringBuilder(Math.min(text.length(), maxChars));
         boolean space = false;
         for (int offset = 0; offset < text.length();) {

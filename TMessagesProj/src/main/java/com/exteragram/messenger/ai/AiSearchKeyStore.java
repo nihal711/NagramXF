@@ -18,25 +18,70 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+/**
+ * Stores one encrypted search API key per provider in the no-backup directory.
+ * Each provider gets its own AndroidKeyStore alias and file, so adding providers
+ * never affects the keys already stored.
+ */
 public final class AiSearchKeyStore {
-    private static final String ALIAS = "ai_search_exa_key_v1";
+    public static final int PROVIDER_EXA = 0;
+    public static final int PROVIDER_TAVILY = 1;
+    public static final int PROVIDER_FIRECRAWL = 2;
+    public static final int PROVIDER_KEENABLE = 3;
+    public static final int PROVIDER_PARALLEL = 4;
+    public static final int PROVIDER_COUNT = 5;
+
+    private static final String ALIAS_PREFIX = "ai_search_key_v2_";
+    private static final String LEGACY_ALIAS = "ai_search_exa_key_v1";
     private static final int IV_LENGTH = 12;
     private static final int MAX_KEY_LENGTH = 256;
     private static final int MAX_FILE_LENGTH = 512;
 
     private AiSearchKeyStore() {}
 
-    private static AtomicFile file(Context context) {
-        return new AtomicFile(new File(context.getNoBackupFilesDir(), ALIAS));
+    private static String alias(int provider) {
+        if (provider < 0 || provider >= PROVIDER_COUNT) {
+            throw new IllegalArgumentException("Unknown search provider");
+        }
+        return ALIAS_PREFIX + provider;
     }
 
-    public static boolean isConfigured(Context context) {
-        return file(context).getBaseFile().isFile();
+    private static AtomicFile file(Context context, int provider) {
+        return new AtomicFile(new File(context.getNoBackupFilesDir(), alias(provider)));
     }
 
-    public static synchronized String read(Context context) throws GeneralSecurityException, IOException {
+    public static boolean isConfigured(Context context, int provider) {
+        return file(context, provider).getBaseFile().isFile()
+                || (provider == PROVIDER_EXA && legacyFile(context).getBaseFile().isFile());
+    }
+
+    private static AtomicFile legacyFile(Context context) {
+        return new AtomicFile(new File(context.getNoBackupFilesDir(), LEGACY_ALIAS));
+    }
+
+    public static synchronized String read(Context context, int provider)
+            throws GeneralSecurityException, IOException {
+        String value = readAlias(context, alias(provider), file(context, provider));
+        if (value != null || provider != PROVIDER_EXA) {
+            return value;
+        }
+        // The Exa key used to be the only search credential; move it to its per-provider slot.
+        value = readAlias(context, LEGACY_ALIAS, legacyFile(context));
+        if (value != null && isValid(value)) {
+            save(context, PROVIDER_EXA, value);
+            try {
+                deleteAlias(LEGACY_ALIAS, legacyFile(context));
+            } catch (GeneralSecurityException | IOException ignored) {
+                // The copy already succeeded; a leftover legacy entry is harmless.
+            }
+        }
+        return value;
+    }
+
+    private static String readAlias(Context context, String alias, AtomicFile storage)
+            throws GeneralSecurityException, IOException {
         byte[] bytes;
-        try (var input = file(context).openRead()) {
+        try (var input = storage.openRead()) {
             bytes = new byte[MAX_FILE_LENGTH];
             int length = 0;
             for (int read; length < bytes.length && (read = input.read(bytes, length, bytes.length - length)) > 0; ) {
@@ -45,7 +90,7 @@ public final class AiSearchKeyStore {
             if (length <= IV_LENGTH + 16 || length == bytes.length) {
                 throw new IOException("Invalid search credential file");
             }
-            SecretKey key = (SecretKey) keyStore().getKey(ALIAS, null);
+            SecretKey key = (SecretKey) keyStore().getKey(alias, null);
             if (key == null) throw new GeneralSecurityException("Search credential key unavailable");
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, bytes, 0, IV_LENGTH));
@@ -63,13 +108,15 @@ public final class AiSearchKeyStore {
         return true;
     }
 
-    public static synchronized void save(Context context, String value) throws GeneralSecurityException, IOException {
+    public static synchronized void save(Context context, int provider, String value)
+            throws GeneralSecurityException, IOException {
         if (!isValid(value)) throw new IllegalArgumentException("Invalid search credential");
+        String alias = alias(provider);
         KeyStore store = keyStore();
-        SecretKey key = (SecretKey) store.getKey(ALIAS, null);
+        SecretKey key = (SecretKey) store.getKey(alias, null);
         if (key == null) {
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .build());
@@ -80,7 +127,7 @@ public final class AiSearchKeyStore {
         byte[] iv = cipher.getIV();
         if (iv.length != IV_LENGTH) throw new GeneralSecurityException("Unexpected credential IV length");
         byte[] payload = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
-        AtomicFile storage = file(context);
+        AtomicFile storage = file(context, provider);
         FileOutputStream output = storage.startWrite();
         try {
             output.write(iv);
@@ -92,9 +139,22 @@ public final class AiSearchKeyStore {
         }
     }
 
-    public static synchronized void clear(Context context) throws GeneralSecurityException, IOException {
-        keyStore().deleteEntry(ALIAS);
-        file(context).delete();
+    public static synchronized void clear(Context context, int provider)
+            throws GeneralSecurityException, IOException {
+        deleteAlias(alias(provider), file(context, provider));
+        if (provider == PROVIDER_EXA) {
+            deleteAlias(LEGACY_ALIAS, legacyFile(context));
+        }
+    }
+
+    private static void deleteAlias(String alias, AtomicFile storage)
+            throws GeneralSecurityException, IOException {
+        // Remove the ciphertext first: a failure in between must not leave an unreadable credential.
+        storage.delete();
+        KeyStore store = keyStore();
+        if (store.containsAlias(alias)) {
+            store.deleteEntry(alias);
+        }
     }
 
     private static KeyStore keyStore() throws GeneralSecurityException, IOException {

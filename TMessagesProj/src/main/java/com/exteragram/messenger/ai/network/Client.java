@@ -137,17 +137,24 @@ public class Client {
             searchError(requestId, callback, R.string.AIChatWebSearchUnavailable);
             return;
         }
+        int provider = AiConfig.searchProviderConfig.Int();
+        if (!WebSearchClient.isKnownProvider(provider)) {
+            provider = WebSearchClient.PROVIDER_EXA;
+        }
         String key;
         try {
-            key = AiSearchKeyStore.read(ApplicationLoader.applicationContext);
-        } catch (Exception ignored) {
-            key = null;
-        }
-        if (!AiSearchKeyStore.isValid(key)) {
-            searchError(requestId, callback, R.string.AIChatExaKeyInvalid);
+            key = AiSearchKeyStore.read(ApplicationLoader.applicationContext, provider);
+        } catch (Exception e) {
+            // A stored key that cannot be read must not silently fall back to the keyless endpoint.
+            searchError(requestId, callback, R.string.AIChatSearchKeyInvalid);
             return;
         }
-        final String exaKey = key;
+        if (key != null && !AiSearchKeyStore.isValid(key)) {
+            searchError(requestId, callback, R.string.AIChatSearchKeyInvalid);
+            return;
+        }
+        final String searchKey = key == null ? "" : key;
+        final int searchProvider = provider;
         LinkedHashMap<String, ExaSearchClient.Source> sources = new LinkedHashMap<>();
         ArrayList<Message> conversation = history != null ? trimConversationHistory(history.messages) : new ArrayList<>();
         try {
@@ -170,7 +177,7 @@ public class Client {
                         });
                         ExaSearchClient.Result results;
                         try {
-                            results = ExaSearchClient.search(exaKey, query, call -> registerSearchCall(requestId, call));
+                            results = WebSearchClient.search(searchProvider, searchKey, query, call -> registerSearchCall(requestId, call));
                         } catch (Exception ignored) {
                             throw new SearchProviderFailure();
                         }
@@ -216,7 +223,7 @@ public class Client {
                         }
                     });
         } catch (SearchProviderFailure ignored) {
-            searchError(requestId, callback, R.string.AIChatExaFailed);
+            searchError(requestId, callback, R.string.AIChatSearchProviderFailed);
         } catch (Exception ignored) {
             searchError(requestId, callback, R.string.AIChatWebSearchFailed);
         }
