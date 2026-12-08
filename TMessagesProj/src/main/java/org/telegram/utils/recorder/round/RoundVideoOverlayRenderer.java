@@ -361,6 +361,7 @@ final class RoundVideoOverlayRenderer {
     private float recover;
     /** Written on the camera thread, read on the GL thread. */
     private volatile float exposureTrimEv;
+    private volatile boolean recoverAllowed;
     private float meteredExposureTrimEv;
     /** Written on the GL thread, read on the camera thread, see the getters. */
     private volatile float faceExposureErrorEv = Float.NaN;
@@ -667,7 +668,7 @@ final class RoundVideoOverlayRenderer {
         // so a dim room without bright parts looks as before. It finishes the face, or without
         // one brings up the darker part of the picture.
         float wantedRecover = 0f;
-        if (trimEv < 0f) {
+        if (trimEv < 0f && recoverAllowed) {
             float after = (float) ((darkLumaSum + wanted * darkLiftedSum) / darkCount);
             float gain = meterTargetLuma * METER_DARK_PART_TARGET_SHARE / Math.max(after, 0.001f);
             if (weight > 0f) {
@@ -726,10 +727,12 @@ final class RoundVideoOverlayRenderer {
     /**
      * Tells the meter by how many stops the camera's exposure was moved from where its auto
      * exposure would sit. What was taken away to save the highlights (a negative number) is
-     * given back to the darker parts of the picture by a second tone curve.
+     * given back to the darker parts of the picture by a second tone curve, if the scene is
+     * bright enough for that not to bring up grain.
      */
-    void setExposureTrimEv(float trimEv) {
+    void setExposureTrimEv(float trimEv, boolean brightenBack) {
         exposureTrimEv = trimEv;
+        recoverAllowed = brightenBack;
     }
 
     private static float stops(float ratio) {

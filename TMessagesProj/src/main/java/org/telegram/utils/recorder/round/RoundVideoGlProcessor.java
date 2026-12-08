@@ -453,9 +453,9 @@ final class RoundVideoGlProcessor {
     }
 
     /** See {@link RoundVideoOverlayRenderer#setExposureTrimEv}. */
-    void setExposureTrimEv(float trimEv) {
+    void setExposureTrimEv(float trimEv, boolean brightenBack) {
         RoundVideoOverlayRenderer renderer = overlayRenderer;
-        if (renderer != null) renderer.setExposureTrimEv(trimEv);
+        if (renderer != null) renderer.setExposureTrimEv(trimEv, brightenBack);
     }
 
     /**
