@@ -252,7 +252,10 @@ import xyz.nextalone.nagram.NaConfig;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
+import com.exteragram.messenger.ai.AiSearchKeyStore;
+import com.exteragram.messenger.ai.data.Service;
 import com.exteragram.messenger.ai.network.Client;
+import com.exteragram.messenger.ai.ui.GenerateFromMessageBottomSheet;
 import com.exteragram.messenger.ai.ui.ResponseAlert;
 import com.exteragram.messenger.ai.ui.activities.AiPreferencesActivity;
 import com.exteragram.messenger.ai.ui.activities.EditServiceActivity;
@@ -8163,9 +8166,26 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (keyboardVisible) closeKeyboard();
                 else if (isPopupShowing()) hidePopup(false);
                 Client aiClient = new Client.Builder().account(currentAccount).build();
-                ResponseAlert.showAlert(parentFragment, aiClient, getEditField().getText().toString(), AiConfig.saveHistory, false, null, () -> {}, (prompt, response, rich) ->
-                        insertAiResponse(prompt, response, rich)).setDimBehind(true);
-            }));
+                boolean canOfferWebSearch = canUseAiWebSearchInChat();
+                ResponseAlert.showAlert(parentFragment, aiClient, getEditField().getText().toString(), null, AiConfig.saveHistory, false,
+                        canOfferWebSearch, false, null, () -> {}, (prompt, response, rich) ->
+                                insertAiResponse(prompt, response, rich)).setDimBehind(true);
+            }, v -> {
+                if (!canUseAiWebSearchInChat() || !AiSearchKeyStore.isConfigured(getContext())
+                        || AiController.getInstance().getSelected().getProtocol() != Service.PROTOCOL_OPENAI) return false;
+                String input = getEditField().getText().toString();
+                if (messageSendPreview != null) {
+                    messageSendPreview.dismiss(false);
+                    messageSendPreview = null;
+                }
+                new GenerateFromMessageBottomSheet(input, null, parentFragment, getContext(), data -> {
+                    Client aiClient = new Client.Builder().account(currentAccount).build();
+                    ResponseAlert.showAlert(parentFragment, aiClient, data.prompt(), null, data.useHistory(), false,
+                            canUseAiWebSearchInChat(), data.allowWebSearch(), null, null, (prompt, response, rich) ->
+                                    insertAiResponse(prompt, response, rich)).setDimBehind(true);
+                }, AiConfig.saveHistory, true).show();
+                return true;
+            }, R.string.AIChatGenerate, R.string.AIChatWebSearch));
             if (LlmConfig.isLLMTranslatorAvailable()) {
                 long chatId = ChatsHelper.getChatId();
                 aiItems.add(new ActionRow.ActionItem(R.drawable.magic_stick, true, v -> {
@@ -9368,6 +9388,11 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             parentFragment.applyDraftMaybe(false);
         }
         updateFieldRight(lastAttachVisible);
+    }
+
+    private boolean canUseAiWebSearchInChat() {
+        return parentFragment != null && !isStories && !DialogObject.isEncryptedDialog(dialog_id)
+                && parentFragment.canUseAiWebSearch();
     }
 
     // [AI-SEND-MENU] shared by the AI button (3+ lines) and the send long-press menu (any length)

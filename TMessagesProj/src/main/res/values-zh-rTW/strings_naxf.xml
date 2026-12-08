@@ -288,6 +288,17 @@
     <string name="AIChatPromptHint">提示詞</string>
     <string name="AIChatProceed">繼續</string>
     <string name="AIChatGenerate">產生</string>
+    <string name="AIChatWebSearch">網路搜尋</string>
+    <string name="AIChatExaKey">Exa API 金鑰</string>
+    <string name="AIChatExaKeyConfigured">已設定</string>
+    <string name="AIChatExaKeyInfo">輸入你自己的 Exa API 金鑰即可使用網路搜尋。金鑰僅儲存在此裝置，只會傳送給 Exa。</string>
+    <string name="AIChatExaKeyInvalid">請在 AI 聊天設定中輸入有效的 Exa API 金鑰。</string>
+    <string name="AIChatWebSearchDisclosure">僅限這次產生：模型可根據提示詞建立搜尋字詞並傳送給 Exa。請勿輸入私人資訊。這次不會將先前的對話傳送給模型。</string>
+    <string name="AIChatWebSearching">正在搜尋網路…</string>
+    <string name="AIChatWebSearchSources">搜尋結果</string>
+    <string name="AIChatWebSearchUnavailable">網路搜尋需要支援工具呼叫並使用 HTTPS 的相容模型。</string>
+    <string name="AIChatWebSearchFailed">無法完成網路搜尋並產生回覆，請檢查模型後再試一次。</string>
+    <string name="AIChatExaFailed">Exa 搜尋失敗，請檢查 API 金鑰、額度和網路連線。</string>
     <string name="AIChatGenerateFromMessage">從訊息產生</string>
     <string name="AIChatSelected">已選擇</string>
     <string name="ClearConversationHistoryInfo">確定要清除 AI 對話歷史記錄嗎？</string>

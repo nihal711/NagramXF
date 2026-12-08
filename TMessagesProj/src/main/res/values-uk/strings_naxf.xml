@@ -218,6 +218,17 @@
     <string name="AIChatPromptHint">Промпт</string>
     <string name="AIChatProceed">Продовжити</string>
     <string name="AIChatGenerate">Згенерувати</string>
+    <string name="AIChatWebSearch">Пошук в інтернеті</string>
+    <string name="AIChatExaKey">API-ключ Exa</string>
+    <string name="AIChatExaKeyConfigured">Налаштовано</string>
+    <string name="AIChatExaKeyInfo">Додайте власний API-ключ Exa для пошуку в інтернеті. Ключ зберігається на цьому пристрої та надсилається лише до Exa.</string>
+    <string name="AIChatExaKeyInvalid">Введіть дійсний API-ключ Exa в налаштуваннях ШІ-чату.</string>
+    <string name="AIChatWebSearchDisclosure">Для цього запиту модель може надіслати до Exa пошукові фрази на основі вашого запиту. Не вводьте приватну інформацію. Попередні повідомлення моделі не надсилаються.</string>
+    <string name="AIChatWebSearching">Пошук в інтернеті…</string>
+    <string name="AIChatWebSearchSources">Результати пошуку</string>
+    <string name="AIChatWebSearchUnavailable">Для пошуку в інтернеті потрібна модель із підтримкою виклику інструментів через HTTPS.</string>
+    <string name="AIChatWebSearchFailed">Не вдалося отримати відповідь із пошуком в інтернеті. Перевірте модель і спробуйте ще раз.</string>
+    <string name="AIChatExaFailed">Помилка пошуку Exa. Перевірте API-ключ, квоту та з’єднання.</string>
     <string name="AIChatGenerateFromMessage">Згенерувати з повідомлення</string>
     <string name="AIChatAddServiceHint">Натисніть, щоб додати нову кінцеву точку ШІ-сервісу</string>
     <string name="AIChatSendPopupHint">Натисніть, щоб **додати API-ключ** і почати використовувати функції ШІ.</string>

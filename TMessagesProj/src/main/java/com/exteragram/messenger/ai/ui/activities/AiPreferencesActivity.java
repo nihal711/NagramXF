@@ -1,17 +1,28 @@
 package com.exteragram.messenger.ai.ui.activities;
 
 import android.content.Context;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
+import com.exteragram.messenger.ai.AiSearchKeyStore;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
@@ -37,6 +48,7 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
     private static final int SHOW_RESPONSE_ONLY = 9;
     private static final int INSERT_AS_QUOTE = 10;
     private static final int TEMPERATURE = 11;
+    private static final int EXA_KEY = 12;
 
     @Override
     protected boolean useSimpleActionBar() {
@@ -106,6 +118,13 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
         quote.hideDivider = true;
         items.add(quote);
         items.add(UItem.asShadow(null));
+
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatWebSearch)));
+        UItem exaKey = UItem.asSettingsCell(EXA_KEY, R.drawable.msg_search, LocaleController.getString(R.string.AIChatExaKey),
+                LocaleController.getString(AiSearchKeyStore.isConfigured(getContext()) ? R.string.AIChatExaKeyConfigured : R.string.BlockedEmpty));
+        exaKey.hideDivider = true;
+        items.add(exaKey);
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AIChatExaKeyInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatTemperature)));
         UItem temperature = UItem.asIntSlideView(1, 0, AiConfig.temperatureConfig.Int(), 20, this::formatTemperature, value -> {
@@ -177,8 +196,66 @@ public class AiPreferencesActivity extends BasePreferencesActivity {
             case INSERT_AS_QUOTE:
                 toggle(AiConfig.insertAsQuoteConfig);
                 return;
+            case EXA_KEY:
+                editExaKey();
+                return;
             default:
                 break;
+        }
+    }
+
+    private void editExaKey() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        EditTextBoldCursor input = new EditTextBoldCursor(context);
+        input.setSingleLine(true);
+        input.setTextSize(16);
+        input.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        input.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+        input.setHint(LocaleController.getString(R.string.AIChatExaKey));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(256)});
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setSaveEnabled(false);
+        FrameLayout field = new FrameLayout(context);
+        field.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, android.view.Gravity.TOP, 24, 0, 24, 0));
+        AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.AIChatExaKey))
+                .setView(field)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), (dialog, which) -> dialog.dismiss())
+                .setPositiveButton(LocaleController.getString(R.string.Done), (dialog, which) -> {
+                    String key = input.getText().toString().trim();
+                    if (!AiSearchKeyStore.isValid(key)) {
+                        input.setError(LocaleController.getString(R.string.AIChatExaKeyInvalid));
+                        return;
+                    }
+                    updateExaKey(context, key, dialog::dismiss);
+                });
+        if (AiSearchKeyStore.isConfigured(context)) {
+            builder.setNeutralButton(LocaleController.getString(R.string.Remove), (dialog, which) -> updateExaKey(context, null, dialog::dismiss));
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setDismissDialogByButtons(false);
+        dialog.setFocusable(true);
+        showDialog(dialog);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
+    private void updateExaKey(Context context, String key, Runnable dismiss) {
+        try {
+            if (key == null) {
+                AiSearchKeyStore.clear(context);
+            } else {
+                AiSearchKeyStore.save(context, key);
+            }
+            dismiss.run();
+            refreshRows();
+        } catch (Exception ignored) {
+            dismiss.run();
+            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.ErrorOccurred)).show();
         }
     }
 

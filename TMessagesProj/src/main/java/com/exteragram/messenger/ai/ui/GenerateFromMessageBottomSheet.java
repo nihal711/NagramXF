@@ -11,6 +11,8 @@ import android.widget.TextView;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
+import com.exteragram.messenger.ai.AiSearchKeyStore;
+import com.exteragram.messenger.ai.data.Service;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
@@ -33,6 +35,7 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
     private final OutlineTextContainerView promptFieldContainer;
     private boolean useHistory;
     private boolean includeImage;
+    private boolean allowWebSearch;
     BaseFragment parentFragment;
 
     public GenerateFromMessageBottomSheet(BaseFragment fragment, Context context, Utilities.Callback<GenerationData> callback, boolean showHistory) {
@@ -44,6 +47,10 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
     }
 
     public GenerateFromMessageBottomSheet(String text, String imagePath, BaseFragment fragment, Context context, Utilities.Callback<GenerationData> callback, boolean showHistory) {
+        this(text, imagePath, fragment, context, callback, showHistory, false);
+    }
+
+    public GenerateFromMessageBottomSheet(String text, String imagePath, BaseFragment fragment, Context context, Utilities.Callback<GenerationData> callback, boolean showHistory, boolean canOfferWebSearch) {
         super(context, true, fragment.getResourceProvider());
         fixNavigationBar();
         this.smoothKeyboardAnimationEnabled = true;
@@ -115,6 +122,19 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
             linearLayout.addView(checkboxRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 1, 0, 16, 0, 0));
         }
 
+        // Text-only turns keep attachments out of searches and out of the model's search context.
+        if (canOfferWebSearch && !includeImage
+                && AiController.getInstance().getSelected().getProtocol() == Service.PROTOCOL_OPENAI
+                && AiSearchKeyStore.isConfigured(context)) {
+            linearLayout.addView(createCheckbox(context, LocaleController.getString(R.string.AIChatWebSearch), false, checked -> allowWebSearch = checked),
+                    LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 12, 0, 0));
+            TextView disclosure = new TextView(context);
+            disclosure.setTextSize(13);
+            disclosure.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            disclosure.setText(LocaleController.getString(R.string.AIChatWebSearchDisclosure));
+            linearLayout.addView(disclosure, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 8, 0));
+        }
+
         ButtonWithCounterView button = new ButtonWithCounterView(context, this.resourcesProvider);
         button.setText(LocaleController.getString(R.string.AIChatProceed), false);
         button.setOnClickListener(v -> {
@@ -129,7 +149,7 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
             }
             dismiss();
             String finalImagePath = includeImage ? imagePath : null;
-            callback.run(new GenerationData(promptText, useHistory, finalImagePath));
+            callback.run(new GenerationData(promptText, useHistory, finalImagePath, allowWebSearch));
         });
         linearLayout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 0, 0, 16, 0, 16));
 
@@ -170,11 +190,13 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
         private final String prompt;
         private final boolean useHistory;
         private final String imagePath;
+        private final boolean allowWebSearch;
 
-        public GenerationData(String prompt, boolean useHistory, String imagePath) {
+        private GenerationData(String prompt, boolean useHistory, String imagePath, boolean allowWebSearch) {
             this.prompt = prompt;
             this.useHistory = useHistory;
             this.imagePath = imagePath;
+            this.allowWebSearch = allowWebSearch;
         }
 
         public String prompt() {
@@ -187,6 +209,10 @@ public class GenerateFromMessageBottomSheet extends BottomSheet {
 
         public String imagePath() {
             return imagePath;
+        }
+
+        public boolean allowWebSearch() {
+            return allowWebSearch;
         }
     }
 }

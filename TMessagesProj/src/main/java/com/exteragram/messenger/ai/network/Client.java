@@ -7,6 +7,7 @@ import android.util.Base64;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
+import com.exteragram.messenger.ai.AiSearchKeyStore;
 import com.exteragram.messenger.ai.data.Message;
 import com.exteragram.messenger.ai.data.Role;
 import com.exteragram.messenger.ai.data.Service;
@@ -15,7 +16,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
@@ -27,13 +31,17 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import okhttp3.Call;
+import okhttp3.OkHttpClient;
 import tw.nekomimi.nekogram.llm.net.OpenAICompatClient;
+import tw.nekomimi.nekogram.llm.net.OpenAIWebSearch;
 import tw.nekomimi.nekogram.llm.utils.LlmModelUtil;
 import tw.nekomimi.nekogram.llm.utils.LlmUrlNormalizer;
 import tw.nekomimi.nekogram.llm.utils.ReasoningContentFilter;
@@ -88,6 +96,11 @@ public class Client {
     }
 
     public String getResponse(String prompt, boolean useHistory, boolean stream, String imagePath, GenerationCallback callback) {
+        return getResponse(prompt, useHistory, stream, imagePath, false, callback);
+    }
+
+    public String getResponse(String prompt, boolean useHistory, boolean stream, String imagePath,
+                              boolean allowWebSearch, GenerationCallback callback) {
         Service selected = getSelectedService();
         Service service = new Service(selected.getUrl(), selected.getModel(), selected.getKey(),
                 selected.getProtocol(), selected.isReasoningEnabled());
@@ -97,9 +110,123 @@ public class Client {
         String requestId = UUID.randomUUID().toString();
         ExecutorService executor = Executors.newSingleThreadExecutor();
         activeRequests.put(requestId, executor);
-        executor.execute(() -> executeRequest(prompt, stream, imagePath, requestId, service, role, history, callback));
+        executor.execute(() -> {
+            if (allowWebSearch) {
+                executeSearchRequest(prompt, stream, imagePath, requestId, service, role, history, callback);
+            } else {
+                executeRequest(prompt, stream, imagePath, requestId, service, role, history, callback);
+            }
+        });
         return requestId;
     }
+
+    private boolean registerSearchCall(String requestId, Call call) {
+        synchronized (activeRequests) {
+            if (!activeRequests.containsKey(requestId)) return false;
+            activeCalls.put(requestId, call);
+            return true;
+        }
+    }
+
+    private void executeSearchRequest(String prompt, boolean stream, String imagePath, String requestId,
+                                      Service service, Role role, AiConfig.HistorySnapshot history, GenerationCallback callback) {
+        if (!activeRequests.containsKey(requestId)) return;
+        String baseUrl = resolveBaseUrl(service);
+        if (service.getProtocol() != Service.PROTOCOL_OPENAI || baseUrl == null || !baseUrl.startsWith("https://")
+                || !TextUtils.isEmpty(imagePath)) {
+            searchError(requestId, callback, R.string.AIChatWebSearchUnavailable);
+            return;
+        }
+        String key;
+        try {
+            key = AiSearchKeyStore.read(ApplicationLoader.applicationContext);
+        } catch (Exception ignored) {
+            key = null;
+        }
+        if (!AiSearchKeyStore.isValid(key)) {
+            searchError(requestId, callback, R.string.AIChatExaKeyInvalid);
+            return;
+        }
+        final String exaKey = key;
+        LinkedHashMap<String, ExaSearchClient.Source> sources = new LinkedHashMap<>();
+        ArrayList<Message> conversation = history != null ? trimConversationHistory(history.messages) : new ArrayList<>();
+        try {
+            // Do not expose old chat turns to a model that can make a third-party lookup.
+            Message turn = new Message("user", prompt);
+            String json = createRequestJson(service, role, baseUrl, turn, stream, false, new ArrayList<>());
+            if (json == null) {
+                searchError(requestId, callback, R.string.AIChatWebSearchFailed);
+                return;
+            }
+            if (history != null) conversation.add(turn);
+            OkHttpClient searchModelClient = HttpClient.INSTANCE.getLlmStreamInstance().newBuilder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .build();
+            OpenAIWebSearch.execute(searchModelClient, baseUrl, service.getKey(), json, stream,
+                    call -> registerSearchCall(requestId, call), query -> {
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (activeRequests.containsKey(requestId) && callback != null) callback.onSearching();
+                        });
+                        ExaSearchClient.Result results;
+                        try {
+                            results = ExaSearchClient.search(exaKey, query, call -> registerSearchCall(requestId, call));
+                        } catch (Exception ignored) {
+                            throw new SearchProviderFailure();
+                        }
+                        for (ExaSearchClient.Source source : results.sources()) {
+                            sources.putIfAbsent(source.url(), source);
+                        }
+                        return results.toolJson();
+                    }, new OpenAICompatClient.StreamCallback() {
+                        @Override
+                        public void onChunk(String chunk) {
+                            sendStreamChunk(requestId, chunk, callback);
+                        }
+
+                        @Override
+                        public void onThinking() {
+                            notifyThinking(requestId, callback);
+                        }
+
+                        @Override
+                        public void onComplete(String content) {
+                            if (!activeRequests.containsKey(requestId)) return;
+                            if (TextUtils.isEmpty(content)) {
+                                searchError(requestId, callback, R.string.AIChatWebSearchFailed);
+                                return;
+                            }
+                            if (history != null) {
+                                conversation.add(new Message("assistant", content));
+                                saveHistory(requestId, history, conversation);
+                            }
+                            List<ExaSearchClient.Source> snapshot = new ArrayList<>(sources.values());
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (activeRequests.containsKey(requestId) && callback != null) {
+                                    callback.onSearchSources(snapshot);
+                                }
+                            });
+                            notifyResponseAndFinish(requestId, callback, content);
+                        }
+
+                        @Override
+                        public void onError(int code, String error) {
+                            searchError(requestId, callback,
+                                    code == 400 || code == 422 ? R.string.AIChatWebSearchUnavailable : R.string.AIChatWebSearchFailed);
+                        }
+                    });
+        } catch (SearchProviderFailure ignored) {
+            searchError(requestId, callback, R.string.AIChatExaFailed);
+        } catch (Exception ignored) {
+            searchError(requestId, callback, R.string.AIChatWebSearchFailed);
+        }
+    }
+
+    private void searchError(String requestId, GenerationCallback callback, int message) {
+        notifyErrorAndFinish(requestId, callback, 0, LocaleController.getString(message));
+    }
+
+    private static final class SearchProviderFailure extends IOException {}
 
     private void executeRequest(String prompt, boolean stream, String imagePath, String requestId,
                                 Service service, Role role, AiConfig.HistorySnapshot history, GenerationCallback callback) {
