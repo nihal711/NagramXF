@@ -337,4 +337,11 @@
     <string name="FeedOfficialNewsAccountUnavailable">当前账号未获批使用</string>
     <string name="FeedSwitchToOfficialNews">切换为官方 News</string>
     <string name="FeedSwitchToCustom">切换为自定义订阅流</string>
+    <string name="AIChatPasteService">粘贴服务</string>
+    <string name="AIChatPasteKey">粘贴 API 密钥</string>
+    <string name="AIChatTestAndSave">测试并保存</string>
+    <string name="AIChatServiceAlreadyExists">服务已存在</string>
+    <string name="AIChatServiceAlreadyExistsInfo">已自动选中现有服务。</string>
+    <string name="AIChatServiceDuplicate">已存在相同配置的服务。</string>
+    <string name="AIChatDeleteServiceInfo">确定要删除 **%1$s** 吗？</string>
 </resources>

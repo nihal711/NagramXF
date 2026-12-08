@@ -1,9 +1,18 @@
 package com.exteragram.messenger.ai.ui.activities;
 
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
-import android.text.InputType;
+import android.graphics.Rect;
+import android.net.Uri;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.exteragram.messenger.ai.AiConfig;
 import com.exteragram.messenger.ai.AiController;
@@ -14,113 +23,120 @@ import com.exteragram.messenger.ai.network.GenerationCallback;
 import com.exteragram.messenger.ai.network.NativeChatClient;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.FileLog;
+import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.SimpleActionBarMenu;
+import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.EditTextCell;
-import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
-import tw.nekomimi.nekogram.llm.net.OpenAICompatClient;
-import tw.nekomimi.nekogram.llm.utils.LlmUrlNormalizer;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import tw.nekomimi.nekogram.utils.DnsFactory;
 
 /**
- * Create or edit an AI service endpoint: provider preset selector, inline endpoint/model/key
- * fields, protocol & reasoning controls, plus model fetching and connection testing.
+ * Creates or edits an AI service endpoint using provider presets, inline fields, clipboard
+ * detection, connection verification on save, and model fetching.
  */
 public class EditServiceActivity extends BasePreferencesActivity {
 
-    private static final int MENU_DONE = 1;
+    private static final int URL_MAX_LENGTH = 128;
+    private static final int MODEL_MAX_LENGTH = 64;
 
-    private static final int ID_PRESET_BASE = 100;
-    private static final int ID_URL = 201;
-    private static final int ID_MODEL = 202;
-    private static final int ID_KEY = 203;
-    private static final int ID_PROTOCOL = 204;
-    private static final int ID_REASONING = 205;
-    private static final int ID_FETCH_MODELS = 301;
-    private static final int ID_TEST_CONNECTION = 302;
+    private static final int ID_PRESET_GEMINI = 1;
+    private static final int ID_PRESET_OPENAI = 2;
+    private static final int ID_PRESET_OPENROUTER = 3;
+    private static final int ID_PRESET_PERPLEXITY = 4;
+    private static final int ID_PRESET_CUSTOM = 5;
+    private static final int ID_PROTOCOL = 6;
+    private static final int ID_REASONING = 7;
+    private static final int ID_PASTE = 8;
+    private static final int ID_FETCH_MODELS = 9;
+    private static final int ID_SAVE = 10;
+    private static final int ID_DELETE = 11;
 
-    private static final int URL_MAX_LENGTH = 256;
-    private static final int MODEL_MAX_LENGTH = 128;
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile(".*\\s+.*");
+    private static final Pattern API_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_.\\-]+");
 
-    private static final int[] PRESET_ORDER = {
-            ProviderPresets.PRESET_GEMINI,
-            ProviderPresets.PRESET_OPENAI,
-            ProviderPresets.PRESET_CLAUDE,
-            ProviderPresets.PRESET_DEEPSEEK,
-            ProviderPresets.PRESET_OPENROUTER,
-            ProviderPresets.PRESET_GROQ,
-            ProviderPresets.PRESET_XAI,
-            ProviderPresets.PRESET_CUSTOM
+    private static final ServicePreset[] SERVICE_PRESETS = {
+            new ServicePreset("Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", Service.PROTOCOL_GEMINI),
+            new ServicePreset("OpenAI", "https://api.openai.com/v1", "gpt-4o", Service.PROTOCOL_OPENAI),
+            new ServicePreset("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o", Service.PROTOCOL_OPENAI),
+            new ServicePreset("Perplexity", "https://api.perplexity.ai", "sonar", Service.PROTOCOL_OPENAI),
+            new ServicePreset(null, null, null, Service.PROTOCOL_OPENAI)
+    };
+
+    private static final int[] PRESET_IDS = {
+            ID_PRESET_GEMINI,
+            ID_PRESET_OPENAI,
+            ID_PRESET_OPENROUTER,
+            ID_PRESET_PERPLEXITY,
+            ID_PRESET_CUSTOM
     };
 
     private final Service currentService;
-    private int presetIndex;
-    private int protocol = Service.PROTOCOL_OPENAI;
-    private boolean reasoningEnabled;
+    private final Integer requestedPreset;
+
+    private ClipboardManager clipboardManager;
+    private final ClipboardManager.OnPrimaryClipChangedListener clipChangedListener = () -> updateClipboardState(true);
 
     private EditTextCell urlCell;
     private EditTextCell modelCell;
     private EditTextCell keyCell;
-    private View doneButton;
+
+    private String initialUrl;
+    private String initialModel;
+    private String initialKey;
+    private int initialProtocol;
+    private boolean initialReasoningEnabled;
+
+    private int selectedPresetIndex;
+    private boolean forceCustomPreset;
+    private int selectedProtocol;
+    private boolean reasoningEnabled;
+    private boolean hasChanges;
+    private boolean updatingFields;
+    private boolean isTesting;
+
+    private ParsedServiceInput pasteInput;
+    private String pasteString;
+
+    private int keyboardInset;
+    private int shiftDp = -4;
+
+    private Client testingClient;
+    private String testingRequestId;
+    private AlertDialog testingProgressDialog;
 
     public EditServiceActivity() {
-        this.currentService = null;
-        this.presetIndex = ProviderPresets.PRESET_GEMINI;
-        this.protocol = defaultProtocolForPreset(this.presetIndex);
+        this((Service) null);
     }
 
-    public EditServiceActivity(int preset) {
+    public EditServiceActivity(int presetIndex) {
         this.currentService = null;
-        this.presetIndex = (preset >= 0 && preset < ProviderPresets.PRESET_NAMES.length)
-                ? preset
-                : ProviderPresets.PRESET_CUSTOM;
-        this.protocol = defaultProtocolForPreset(this.presetIndex);
+        this.requestedPreset = presetIndex;
     }
 
     public EditServiceActivity(Service service) {
         this.currentService = service;
-        this.presetIndex = service != null ? detectPreset(service.getUrl()) : ProviderPresets.PRESET_GEMINI;
-        if (service != null) {
-            this.protocol = service.getProtocol();
-            this.reasoningEnabled = service.isReasoningEnabled();
-        } else {
-            this.protocol = defaultProtocolForPreset(this.presetIndex);
-        }
-    }
-
-    private static int detectPreset(String url) {
-        if (TextUtils.isEmpty(url)) {
-            return ProviderPresets.PRESET_CUSTOM;
-        }
-        String trimmed = url.trim();
-        for (int i = 1; i < ProviderPresets.PRESET_URLS.length; i++) {
-            if (trimmed.equals(ProviderPresets.PRESET_URLS[i])) {
-                return i;
-            }
-        }
-        return ProviderPresets.PRESET_CUSTOM;
-    }
-
-    private static int defaultProtocolForPreset(int preset) {
-        if (preset == ProviderPresets.PRESET_CLAUDE) {
-            return Service.PROTOCOL_CLAUDE;
-        }
-        if (preset == ProviderPresets.PRESET_GEMINI) {
-            return Service.PROTOCOL_GEMINI;
-        }
-        return Service.PROTOCOL_OPENAI;
+        this.requestedPreset = null;
     }
 
     @Override
@@ -134,413 +150,940 @@ public class EditServiceActivity extends BasePreferencesActivity {
     }
 
     @Override
-    public View createView(Context context) {
-        createFields(context);
-        View view = super.createView(context);
+    public WindowInsetsCompat onInsetsInternal(@NonNull View view, @NonNull WindowInsetsCompat windowInsets) {
+        int imeBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+        int sysBottom = windowInsets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.statusBars()).bottom;
+        keyboardInset = Math.max(0, imeBottom - sysBottom);
+        return super.onInsetsInternal(view, windowInsets);
+    }
 
-        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
-            @Override
-            public void onItemClick(int id) {
-                if (id == -1) {
-                    finishFragment();
-                } else if (id == MENU_DONE) {
-                    saveConfig();
+    @Override
+    public void onInsets(int left, int top, int right, int bottom) {
+        super.onInsets(left, top, right, bottom + keyboardInset);
+        if (keyboardInset > 0 && listView != null) {
+            listView.post(() -> {
+                if (listView == null) return;
+                View focused = listView.findFocus();
+                if (focused != null) {
+                    focused.requestRectangleOnScreen(new Rect(0, 0, focused.getWidth(), focused.getHeight()), false);
                 }
-            }
-        });
-        SimpleActionBarMenu menu = simpleActionBar.createMenu();
-        doneButton = menu.addItemWithWidth(MENU_DONE, R.drawable.ic_ab_done, AndroidUtilities.dp(56));
-        doneButton.setContentDescription(LocaleController.getString(R.string.Done));
-        updateDoneButton();
+            });
+        }
+    }
 
-        return view;
+    @Override
+    public View createView(Context context) {
+        Object svc = context.getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboardManager = svc instanceof ClipboardManager ? (ClipboardManager) svc : null;
+        createFields(context);
+        initializeState();
+        updateClipboardState(context, false);
+        return super.createView(context);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (clipboardManager != null) {
+            clipboardManager.removePrimaryClipChangedListener(clipChangedListener);
+            clipboardManager.addPrimaryClipChangedListener(clipChangedListener);
+        }
+        updateClipboardState(true);
+        if (!MessagesController.getGlobalMainSettings().getBoolean("view_animations", true) && keyCell != null) {
+            keyCell.editText.requestFocus();
+            AndroidUtilities.showKeyboard(keyCell.editText);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        if (clipboardManager != null) {
+            clipboardManager.removePrimaryClipChangedListener(clipChangedListener);
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        stopTestingRequest();
+        hideTestingProgressDialog();
+        testingRequestId = null;
+        testingClient = null;
+        super.onFragmentDestroy();
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        if (isOpen && keyCell != null) {
+            keyCell.editText.requestFocus();
+            AndroidUtilities.showKeyboard(keyCell.editText);
+        }
     }
 
     private void createFields(Context context) {
-        int plainInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-
-        urlCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceURL), false, false, URL_MAX_LENGTH, getResourceProvider()) {
+        urlCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceURL), false, false, URL_MAX_LENGTH, resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
-                updateDoneButton();
+                updateFormState();
             }
         };
-        urlCell.editText.setInputType(plainInputType);
-        urlCell.editText.setRawInputType(plainInputType);
-        urlCell.setShowLimitWhenEmpty(false);
-        urlCell.setDivider(true);
+        urlCell.setShowLimitWhenEmpty(true);
+        urlCell.setShowLimitWhenNear(URL_MAX_LENGTH);
+        urlCell.editText.setInputType(524305);
+        urlCell.editText.setRawInputType(524305);
+        urlCell.editText.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NEXT);
+        urlCell.editText.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT || actionId == EditorInfo.IME_ACTION_DONE) {
+                if (modelCell != null) {
+                    modelCell.editText.requestFocus();
+                    AndroidUtilities.showKeyboard(modelCell.editText);
+                }
+                return true;
+            }
+            return false;
+        });
 
-        modelCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceModel), false, false, MODEL_MAX_LENGTH, getResourceProvider()) {
+        modelCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceModel), false, false, MODEL_MAX_LENGTH, resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
-                updateDoneButton();
+                updateFormState();
             }
         };
-        modelCell.editText.setInputType(plainInputType);
-        modelCell.editText.setRawInputType(plainInputType);
-        modelCell.setShowLimitWhenEmpty(false);
-        modelCell.setDivider(true);
+        modelCell.setShowLimitWhenEmpty(true);
+        modelCell.setShowLimitWhenNear(MODEL_MAX_LENGTH);
+        modelCell.editText.setInputType(524289);
+        modelCell.editText.setRawInputType(524289);
+        modelCell.editText.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NEXT);
+        modelCell.editText.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT || actionId == EditorInfo.IME_ACTION_DONE) {
+                if (keyCell != null) {
+                    keyCell.editText.requestFocus();
+                    AndroidUtilities.showKeyboard(keyCell.editText);
+                }
+                return true;
+            }
+            return false;
+        });
 
-        keyCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceKey), false, false, -1, getResourceProvider()) {
+        keyCell = new EditTextCell(context, LocaleController.getString(R.string.AIChatServiceKey), false, false, -1, resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
-                updateDoneButton();
+                updateFormState();
             }
         };
-        keyCell.editText.setInputType(plainInputType);
-        keyCell.editText.setRawInputType(plainInputType);
-        keyCell.setDivider(true);
-
-        if (currentService != null) {
-            urlCell.setText(currentService.getUrl() != null ? currentService.getUrl() : "");
-            modelCell.setText(currentService.getModel() != null ? currentService.getModel() : "");
-            keyCell.setText(currentService.getKey() != null ? currentService.getKey() : "");
-        } else {
-            applyPresetFields(presetIndex, true);
-        }
+        keyCell.editText.setInputType(524433);
+        keyCell.editText.setRawInputType(524433);
+        keyCell.editText.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE);
+        keyCell.editText.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveConfig();
+                return true;
+            }
+            return false;
+        });
     }
 
-    private void applyPresetFields(int newPreset, boolean initial) {
-        if (urlCell == null || modelCell == null) {
-            return;
-        }
-        if (newPreset == ProviderPresets.PRESET_CUSTOM) {
-            String currentUrl = getEffectiveUrl();
-            if (initial || TextUtils.isEmpty(currentUrl) || detectPreset(currentUrl) != ProviderPresets.PRESET_CUSTOM) {
-                urlCell.setText(initial ? AiConfig.DEFAULT_SERVICE.getUrl() : "");
-                modelCell.setText(initial ? AiConfig.DEFAULT_SERVICE.getModel() : "");
-            }
-            protocol = Service.PROTOCOL_OPENAI;
+    private void initializeState() {
+        if (currentService != null) {
+            initialUrl = safeString(currentService.getUrl());
+            initialModel = safeString(currentService.getModel());
+            initialKey = safeString(currentService.getKey());
+            initialProtocol = currentService.getProtocol();
+            initialReasoningEnabled = currentService.isReasoningEnabled();
         } else {
-            urlCell.setText(ProviderPresets.PRESET_URLS[newPreset]);
-            modelCell.setText(ProviderPresets.PRESET_DEFAULT_MODELS[newPreset]);
-            protocol = defaultProtocolForPreset(newPreset);
+            int presetIdx = (requestedPreset != null && requestedPreset >= 0 && requestedPreset < SERVICE_PRESETS.length)
+                    ? requestedPreset : 0;
+            ServicePreset preset = SERVICE_PRESETS[presetIdx];
+            initialUrl = safeString(preset.url);
+            initialModel = safeString(preset.model);
+            initialKey = "";
+            initialProtocol = preset.protocol;
+            initialReasoningEnabled = false;
         }
-        updateDoneButton();
+        selectedProtocol = initialProtocol;
+        reasoningEnabled = initialReasoningEnabled;
+
+        updatingFields = true;
+        urlCell.setText(initialUrl);
+        modelCell.setText(initialModel);
+        keyCell.setText(initialKey);
+        updatingFields = false;
+
+        hasChanges = false;
+        selectedPresetIndex = findPresetIndex(initialUrl, initialModel);
+        forceCustomPreset = (requestedPreset != null && requestedPreset == getCustomPresetIndex())
+                || selectedPresetIndex == getCustomPresetIndex();
+        if (forceCustomPreset) {
+            selectedPresetIndex = getCustomPresetIndex();
+        }
     }
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatProvider)));
-        for (int preset : PRESET_ORDER) {
-            String label = preset == ProviderPresets.PRESET_CUSTOM
-                    ? LocaleController.getString(R.string.AIChatCustomRoles)
-                    : ProviderPresets.PRESET_NAMES[preset];
-            items.add(UItem.asRadio(ID_PRESET_BASE + preset, label).setChecked(presetIndex == preset));
+        for (int i = 0; i < SERVICE_PRESETS.length; i++) {
+            items.add(UItem.asRadio(PRESET_IDS[i], getPresetTitle(i))
+                    .setChecked(i == selectedPresetIndex)
+                    .setEnabled(!isTesting));
         }
         items.add(UItem.asShadow(LocaleController.getString(R.string.AIChatProviderInfo)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AIChatServiceInfo)));
-        items.add(UItem.asCustom(ID_URL, urlCell));
-        items.add(UItem.asCustom(ID_MODEL, modelCell));
-        items.add(UItem.asCustom(ID_KEY, keyCell));
-        items.add(UItem.asSettingsCell(ID_PROTOCOL, LocaleController.getString(R.string.AIChatProtocol), protocolName(protocol)));
+        items.add(UItem.asCustom(urlCell));
+        items.add(UItem.asCustom(modelCell));
+        items.add(UItem.asCustom(keyCell));
+        items.add(UItem.asButton(ID_PROTOCOL, LocaleController.getString(R.string.AIChatProtocol), getProtocolName(selectedProtocol))
+                .setEnabled(!isTesting));
         items.add(UItem.asCheck(
                 ID_REASONING,
                 LocaleController.getString(R.string.AIChatReasoning),
                 LocaleController.getString(R.string.AIChatReasoningInfo),
                 true
-        ).setChecked(reasoningEnabled));
+        ).setChecked(reasoningEnabled).setEnabled(!isTesting));
         items.add(UItem.asShadow(null));
 
-        items.add(UItem.asButton(ID_FETCH_MODELS, LocaleController.getString(R.string.AIChatFetchModels)).accent());
-        items.add(UItem.asButton(ID_TEST_CONNECTION, LocaleController.getString(R.string.AIChatTestConnection)).accent());
-        items.add(UItem.asShadow(null));
+        boolean hasActionRows = false;
+        if (pasteInput != null) {
+            items.add(UItem.asButton(
+                    ID_PASTE,
+                    R.drawable.msg_copy,
+                    LocaleController.getString(pasteInput.hasServiceFields() ? R.string.AIChatPasteService : R.string.AIChatPasteKey)
+            ).accent().setEnabled(!isTesting));
+            hasActionRows = true;
+        }
+        items.add(UItem.asButton(
+                ID_FETCH_MODELS,
+                R.drawable.msg_list,
+                LocaleController.getString(R.string.AIChatFetchModels)
+        ).accent().setEnabled(!isTesting));
+        hasActionRows = true;
+
+        if (hasChanges) {
+            items.add(UItem.asButton(
+                    ID_SAVE,
+                    R.drawable.ic_ab_done,
+                    LocaleController.getString(R.string.AIChatTestAndSave)
+            ).accent().setEnabled(!isTesting));
+        }
+        if (currentService != null) {
+            items.add(UItem.asButton(
+                    ID_DELETE,
+                    R.drawable.msg_delete,
+                    LocaleController.getString(R.string.Delete)
+            ).red().setEnabled(!isTesting));
+        }
+        if (hasActionRows) {
+            items.add(UItem.asShadow(null));
+        }
     }
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (item.id >= ID_PRESET_BASE && item.id < ID_PRESET_BASE + ProviderPresets.PRESET_NAMES.length) {
-            int chosen = item.id - ID_PRESET_BASE;
-            if (presetIndex != chosen) {
-                presetIndex = chosen;
-                applyPresetFields(chosen, false);
+        if (isTesting) {
+            return;
+        }
+        switch (item.id) {
+            case ID_PRESET_GEMINI:
+                applyPreset(0);
+                break;
+            case ID_PRESET_OPENAI:
+                applyPreset(1);
+                break;
+            case ID_PRESET_OPENROUTER:
+                applyPreset(2);
+                break;
+            case ID_PRESET_PERPLEXITY:
+                applyPreset(3);
+                break;
+            case ID_PRESET_CUSTOM:
+                applyPreset(4);
+                break;
+            case ID_PROTOCOL:
+                showProtocolPicker();
+                break;
+            case ID_REASONING:
+                reasoningEnabled = !reasoningEnabled;
+                updateFormState();
                 if (listView != null && listView.adapter != null) {
                     listView.adapter.update(true);
                 }
+                break;
+            case ID_PASTE: {
+                ParsedServiceInput input = pasteInput != null ? pasteInput : parseServiceInput(pasteString);
+                if (input != null) {
+                    applyParsedServiceInput(input);
+                }
+                break;
             }
+            case ID_FETCH_MODELS:
+                fetchModels();
+                break;
+            case ID_SAVE:
+                saveConfig();
+                break;
+            case ID_DELETE:
+                confirmDeleteService();
+                break;
+        }
+    }
+
+    @Override
+    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+        return false;
+    }
+
+    private void updateFormState() {
+        if (updatingFields || !hasFields()) {
             return;
         }
-        if (item.id == ID_PROTOCOL) {
-            showProtocolPicker();
-        } else if (item.id == ID_REASONING) {
-            reasoningEnabled = !reasoningEnabled;
+        boolean oldHasChanges = hasChanges;
+        int oldPreset = selectedPresetIndex;
+        boolean oldHasPaste = pasteInput != null;
+        boolean oldPasteFields = pasteInput != null && pasteInput.hasServiceFields();
+
+        String currentUrl = getFieldText(urlCell);
+        String currentModel = getFieldText(modelCell);
+        String currentKey = getFieldText(keyCell);
+
+        hasChanges = !TextUtils.equals(currentUrl, safeString(initialUrl))
+                || !TextUtils.equals(currentModel, safeString(initialModel))
+                || !TextUtils.equals(currentKey, safeString(initialKey))
+                || selectedProtocol != initialProtocol
+                || reasoningEnabled != initialReasoningEnabled;
+
+        int detected = findPresetIndex(currentUrl, currentModel);
+        selectedPresetIndex = forceCustomPreset ? getCustomPresetIndex() : detected;
+
+        updateClipboardState(false);
+
+        boolean newHasPaste = pasteInput != null;
+        boolean newPasteFields = pasteInput != null && pasteInput.hasServiceFields();
+
+        if (fragmentView != null && listView != null && listView.adapter != null) {
+            if (oldHasChanges != hasChanges
+                    || oldPreset != selectedPresetIndex
+                    || oldHasPaste != newHasPaste
+                    || oldPasteFields != newPasteFields) {
+                listView.adapter.update(true);
+            }
+        }
+    }
+
+    private void setTesting(boolean testing) {
+        isTesting = testing;
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    }
+
+    private void applyPreset(int index) {
+        if (index < 0 || index >= SERVICE_PRESETS.length || !hasFields()) {
+            return;
+        }
+        ServicePreset preset = SERVICE_PRESETS[index];
+        selectedProtocol = preset.protocol;
+        if (preset.url == null || preset.model == null) {
+            forceCustomPreset = true;
+            updatingFields = true;
+            urlCell.setText("");
+            modelCell.setText("");
+            updatingFields = false;
+            updateFormState();
             if (listView != null && listView.adapter != null) {
                 listView.adapter.update(true);
             }
-        } else if (item.id == ID_FETCH_MODELS) {
-            fetchModels();
-        } else if (item.id == ID_TEST_CONNECTION) {
-            testConnection();
+            urlCell.editText.requestFocus();
+            AndroidUtilities.showKeyboard(urlCell.editText);
+            return;
         }
-    }
-
-    private String getEffectiveUrl() {
-        return urlCell != null ? urlCell.getText().toString().trim() : "";
-    }
-
-    private String getEffectiveModel() {
-        return modelCell != null ? modelCell.getText().toString().trim() : "";
-    }
-
-    private String getEffectiveKey() {
-        return keyCell != null ? keyCell.getText().toString().trim() : "";
-    }
-
-    /** The Google preset targets the OpenAI surface, so its native base is the parent path. */
-    private static String nativeBaseUrl(String url) {
-        String trimmed = url == null ? "" : url.trim();
-        while (trimmed.endsWith("/")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        forceCustomPreset = false;
+        updatingFields = true;
+        urlCell.setText(preset.url);
+        modelCell.setText(preset.model);
+        updatingFields = false;
+        updateFormState();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
         }
-        if (trimmed.endsWith("/openai")) {
-            trimmed = trimmed.substring(0, trimmed.length() - "/openai".length());
-        }
-        return LlmUrlNormalizer.normalizeBaseUrl(trimmed);
+        keyCell.editText.requestFocus();
+        AndroidUtilities.showKeyboard(keyCell.editText);
     }
 
-    private static String protocolName(int protocol) {
+    private String getPresetTitle(int index) {
+        String name = SERVICE_PRESETS[index].name;
+        return name == null ? LocaleController.getString(R.string.LlmProviderCustom) : name;
+    }
+
+    private int findPresetIndex(String url, String model) {
+        String normalizedUrl = trimTrailingSlashes(url);
+        if ("https://generativelanguage.googleapis.com/v1beta/openai".equals(normalizedUrl)) {
+            return 0;
+        }
+        int last = SERVICE_PRESETS.length - 1;
+        for (int i = 0; i < last; i++) {
+            if (TextUtils.equals(normalizedUrl, SERVICE_PRESETS[i].url)) {
+                return i;
+            }
+        }
+        return getCustomPresetIndex();
+    }
+
+    private int getCustomPresetIndex() {
+        return SERVICE_PRESETS.length - 1;
+    }
+
+    private String getProtocolName(int protocol) {
         switch (protocol) {
             case Service.PROTOCOL_CLAUDE:
                 return LocaleController.getString(R.string.AIChatProtocolAnthropic);
             case Service.PROTOCOL_GEMINI:
                 return LocaleController.getString(R.string.AIChatProtocolGemini);
-            case Service.PROTOCOL_OPENAI:
             default:
                 return LocaleController.getString(R.string.AIChatProtocolOpenAi);
         }
     }
 
     private void showProtocolPicker() {
-        if (getParentActivity() == null) {
+        Activity activity = getParentActivity();
+        if (activity == null) {
             return;
         }
-        String[] options = new String[]{
-                protocolName(Service.PROTOCOL_OPENAI),
-                protocolName(Service.PROTOCOL_CLAUDE),
-                protocolName(Service.PROTOCOL_GEMINI)
+        CharSequence[] items = {
+                LocaleController.getString(R.string.AIChatProtocolOpenAi),
+                LocaleController.getString(R.string.AIChatProtocolAnthropic),
+                LocaleController.getString(R.string.AIChatProtocolGemini)
         };
-        int selected = protocol == Service.PROTOCOL_CLAUDE ? 1 : protocol == Service.PROTOCOL_GEMINI ? 2 : 0;
-        AlertsCreator.createSingleChoiceDialog(
-                getParentActivity(),
-                options,
-                LocaleController.getString(R.string.AIChatProtocol),
-                selected,
-                (dialog, which) -> {
-                    protocol = which == 1 ? Service.PROTOCOL_CLAUDE : which == 2 ? Service.PROTOCOL_GEMINI : Service.PROTOCOL_OPENAI;
+        new AlertDialog.Builder(activity, resourceProvider)
+                .setTitle(LocaleController.getString(R.string.AIChatProtocol))
+                .setItems(items, (dialog, which) -> {
+                    selectedProtocol = which;
+                    updateFormState();
                     if (listView != null && listView.adapter != null) {
                         listView.adapter.update(true);
                     }
-                }
-        ).show();
-    }
-
-    private void updateDoneButton() {
-        if (doneButton == null) {
-            return;
-        }
-        boolean canSave = !TextUtils.isEmpty(getEffectiveUrl())
-                && !TextUtils.isEmpty(getEffectiveModel())
-                && !TextUtils.isEmpty(getEffectiveKey());
-        doneButton.setEnabled(canSave);
-        doneButton.animate().alpha(canSave ? 1.0f : 0.5f).setDuration(150).start();
-    }
-
-    private void fetchModels() {
-        String rawUrl = getEffectiveUrl();
-        String url = protocol == Service.PROTOCOL_OPENAI
-                ? LlmUrlNormalizer.normalizeBaseUrl(rawUrl)
-                : nativeBaseUrl(rawUrl);
-        String key = getEffectiveKey();
-        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(key)) {
-            if (TextUtils.isEmpty(url) && urlCell != null) AndroidUtilities.shakeView(urlCell);
-            if (TextUtils.isEmpty(key) && keyCell != null) AndroidUtilities.shakeView(keyCell);
-            return;
-        }
-
-        if (getParentActivity() == null) {
-            return;
-        }
-        AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
-        final boolean[] cancelled = {false};
-        progressDialog.setOnCancelListener(d -> cancelled[0] = true);
-        progressDialog.show();
-
-        final int requestProtocol = protocol;
-        new Thread(() -> {
-            OpenAICompatClient.LlmResponse<List<String>> response = requestProtocol == Service.PROTOCOL_OPENAI
-                    ? OpenAICompatClient.fetchModels(url, key)
-                    : NativeChatClient.fetchModels(requestProtocol, url, key);
-            AndroidUtilities.runOnUIThread(() -> {
-                dismissProgress(progressDialog);
-                if (cancelled[0] || isFinishing() || getParentActivity() == null) {
-                    return;
-                }
-                if (response.isSuccess() && response.data() != null) {
-                    ArrayList<String> models = new ArrayList<>(response.data());
-                    models.sort(String::compareToIgnoreCase);
-                    showModelPicker(models);
-                } else {
-                    String error = response.error() != null ? response.error() : "Network error";
-                    BulletinFactory.of(EditServiceActivity.this).createErrorBulletin(error).show();
-                }
-            });
-        }).start();
-    }
-
-    private void showModelPicker(ArrayList<String> models) {
-        if (models.isEmpty() || getParentActivity() == null) {
-            return;
-        }
-        String[] items = models.toArray(new String[0]);
-        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
-        builder.setTitle(LocaleController.getString(R.string.AIChatServiceModel));
-        builder.setItems(items, (dialog, which) -> {
-            if (modelCell != null) {
-                modelCell.setText(items[which]);
-                updateDoneButton();
-            }
-        });
-        showDialog(builder.create());
-    }
-
-    private void testConnection() {
-        String url = getEffectiveUrl();
-        String key = getEffectiveKey();
-        String model = getEffectiveModel();
-        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(key) || TextUtils.isEmpty(model)) {
-            if (TextUtils.isEmpty(url) && urlCell != null) AndroidUtilities.shakeView(urlCell);
-            if (TextUtils.isEmpty(model) && modelCell != null) AndroidUtilities.shakeView(modelCell);
-            if (TextUtils.isEmpty(key) && keyCell != null) AndroidUtilities.shakeView(keyCell);
-            return;
-        }
-        if (getParentActivity() == null) {
-            return;
-        }
-
-        Service service = new Service(url, model, key, protocol, reasoningEnabled);
-        Client client = new Client.Builder()
-                .serviceOverride(service)
-                .roleOverride(Suggestions.ASSISTANT.getRole())
-                .build();
-
-        AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
-        String requestId = client.getResponse("Say 'hi'.", new GenerationCallback() {
-            @Override
-            public void onResponse(String response) {
-                dismissProgress(progressDialog);
-                if (!isFinishing() && !TextUtils.isEmpty(response)) {
-                    BulletinFactory.of(EditServiceActivity.this)
-                            .createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.AIChatTestSuccess))
-                            .show();
-                }
-            }
-
-            @Override
-            public void onChunk(String chunk) {}
-
-            @Override
-            public void onError(int code, String message) {
-                dismissProgress(progressDialog);
-                if (isFinishing()) {
-                    return;
-                }
-                if (code == 400 && modelCell != null) {
-                    AndroidUtilities.shakeView(modelCell);
-                } else if ((code == 401 || code == 403) && keyCell != null) {
-                    AndroidUtilities.shakeView(keyCell);
-                } else if (code == 404 && urlCell != null) {
-                    AndroidUtilities.shakeView(urlCell);
-                }
-                AiController.showErrorBulletin(EditServiceActivity.this, code);
-            }
-        });
-        progressDialog.setOnCancelListener(dialog -> client.stopRequest(requestId));
-        progressDialog.show();
+                })
+                .show();
     }
 
     private void saveConfig() {
-        String url = getEffectiveUrl();
-        String model = getEffectiveModel();
-        String key = getEffectiveKey();
-        if (TextUtils.isEmpty(url) || TextUtils.isEmpty(model) || TextUtils.isEmpty(key)) {
-            if (TextUtils.isEmpty(url) && urlCell != null) AndroidUtilities.shakeView(urlCell);
-            if (TextUtils.isEmpty(model) && modelCell != null) AndroidUtilities.shakeView(modelCell);
-            if (TextUtils.isEmpty(key) && keyCell != null) AndroidUtilities.shakeView(keyCell);
+        if (isTesting || !validateFields()) {
             return;
         }
+        String url = getFieldText(urlCell);
+        String model = getFieldText(modelCell);
+        String key = getFieldText(keyCell);
 
-        Service service = new Service(url, model, key, protocol, reasoningEnabled);
+        Service service = new Service(url, model, key, selectedProtocol, reasoningEnabled);
+        if (currentService != null) {
+            service.setId(currentService.getId());
+        }
 
-        boolean sameIdentity = currentService != null && currentService.equals(service);
-        if (sameIdentity && currentService.getProtocol() == service.getProtocol()) {
-            if (currentService.isReasoningEnabled() != service.isReasoningEnabled()) {
-                AiController.getInstance().updateService(currentService, service);
-                AiConfig.setSelectedServices(service);
-                getNotificationCenter().postNotificationName(NotificationCenter.servicesUpdated);
+        Service existing = findExistingService(service);
+        boolean reasoningChanged = currentService != null && currentService.isReasoningEnabled() != reasoningEnabled;
+        if (existing != null && !Objects.equals(existing, currentService)) {
+            if (currentService != null) {
+                BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AIChatServiceDuplicate)).show();
+            } else {
+                useExistingService(existing);
             }
-            finishFragment();
             return;
         }
-
-        if (!sameIdentity && AiController.getInstance().contains(service)) {
-            finishFragment();
-            return;
+        if (existing != null && !reasoningChanged) {
+            applySelection(existing);
+        } else {
+            testAndSave(service);
         }
-
-        if (getParentActivity() == null) {
-            return;
-        }
-        Client client = new Client.Builder()
-                .serviceOverride(service)
-                .roleOverride(Suggestions.ASSISTANT.getRole())
-                .build();
-
-        AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
-        String requestId = client.getResponse("Say 'hi'.", new GenerationCallback() {
-            @Override
-            public void onResponse(String response) {
-                dismissProgress(progressDialog);
-                if (isFinishing() || TextUtils.isEmpty(response)) {
-                    return;
-                }
-                if (currentService != null) {
-                    AiController.getInstance().updateService(currentService, service);
-                } else {
-                    AiController.getInstance().addService(service);
-                }
-                AiConfig.setSelectedServices(service);
-                getNotificationCenter().postNotificationName(NotificationCenter.servicesUpdated);
-                finishFragment();
-            }
-
-            @Override
-            public void onChunk(String chunk) {}
-
-            @Override
-            public void onError(int code, String message) {
-                dismissProgress(progressDialog);
-                if (isFinishing()) {
-                    return;
-                }
-                AiController.showErrorBulletin(EditServiceActivity.this, code);
-                if (urlCell != null) AndroidUtilities.shakeView(urlCell);
-                if (modelCell != null) AndroidUtilities.shakeView(modelCell);
-                if (keyCell != null) AndroidUtilities.shakeView(keyCell);
-            }
-        });
-
-        progressDialog.setOnCancelListener(dialog -> client.stopRequest(requestId));
-        progressDialog.show();
     }
 
-    private void dismissProgress(AlertDialog dialog) {
-        if (dialog != null && dialog.isShowing()) {
-            try {
-                dialog.dismiss();
-            } catch (Exception e) {
-                FileLog.e(e);
+    private void testAndSave(Service service) {
+        Client.Builder builder = new Client.Builder();
+        builder.serviceOverride(service);
+        builder.roleOverride(Suggestions.ASSISTANT.getRole());
+        testingClient = builder.build();
+        showTestingProgressDialog();
+        setTesting(true);
+        testingRequestId = testingClient.getResponse("Say 'hi'.", new GenerationCallback() {
+            @Override
+            public void onChunk(String chunk) {
             }
+
+            @Override
+            public void onResponse(String response) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    clearTestingState();
+                    if (currentService != null) {
+                        AiController.getInstance().updateService(currentService, service);
+                    } else {
+                        AiController.getInstance().addService(service);
+                    }
+                    applySelection(service);
+                });
+            }
+
+            @Override
+            public void onError(int errorCode, String errorMessage) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    clearTestingState();
+                    if (!TextUtils.isEmpty(errorMessage) && errorCode == 0) {
+                        BulletinFactory.of(EditServiceActivity.this).createErrorBulletin(errorMessage).show();
+                    } else {
+                        AiController.showErrorBulletin(EditServiceActivity.this, errorCode);
+                    }
+                    showFieldError(getFieldForError(errorCode, errorMessage));
+                });
+            }
+        });
+    }
+
+    private void useExistingService(Service existingService) {
+        if (existingService.isReasoningEnabled() != reasoningEnabled) {
+            existingService.setReasoningEnabled(reasoningEnabled);
+            AiController.getInstance().saveServices();
+        }
+        applySelection(existingService);
+        BulletinFactory.global().createSimpleBulletin(
+                R.raw.chats_infotip,
+                LocaleController.getString(R.string.AIChatServiceAlreadyExists),
+                LocaleController.getString(R.string.AIChatServiceAlreadyExistsInfo)
+        ).show();
+    }
+
+    private void applySelection(Service service) {
+        AiConfig.setSelectedServices(service);
+        getNotificationCenter().postNotificationName(NotificationCenter.servicesUpdated);
+        finishFragment();
+    }
+
+    private Service findExistingService(Service target) {
+        for (Service s : AiController.getInstance().getAll()) {
+            if (Objects.equals(s, target)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private boolean validateFields() {
+        if (!isValidServiceUrl(getFieldText(urlCell))) {
+            showFieldError(urlCell);
+            return false;
+        }
+        if (getFieldText(modelCell).isEmpty()) {
+            showFieldError(modelCell);
+            return false;
+        }
+        if (getFieldText(keyCell).isEmpty()) {
+            showFieldError(keyCell);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isValidServiceUrl(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        String host = uri.getHost();
+        return host != null && !host.isEmpty();
+    }
+
+    private EditTextCell getFieldForError(int errorCode, String errorMessage) {
+        switch (errorCode) {
+            case 400:
+                return modelCell;
+            case 401:
+            case 403:
+                return keyCell;
+            case 404:
+                if (errorMessage != null && errorMessage.toLowerCase(Locale.ROOT).contains("model")) {
+                    return modelCell;
+                }
+                return urlCell;
+            default:
+                return null;
+        }
+    }
+
+    private void showFieldError(EditTextCell cell) {
+        if (cell == null) {
+            return;
+        }
+        BotWebViewVibrationEffect.APP_ERROR.vibrate();
+        shiftDp = -shiftDp;
+        AndroidUtilities.shakeViewSpring(cell, shiftDp);
+        cell.editText.requestFocus();
+        AndroidUtilities.showKeyboard(cell.editText);
+    }
+
+    private void applyParsedServiceInput(ParsedServiceInput input) {
+        updatingFields = true;
+        if (!TextUtils.isEmpty(input.url)) {
+            urlCell.setText(input.url);
+            int detected = findPresetIndex(input.url, input.model);
+            if (detected < getCustomPresetIndex()) {
+                selectedProtocol = SERVICE_PRESETS[detected].protocol;
+            }
+        }
+        if (!TextUtils.isEmpty(input.model)) {
+            modelCell.setText(input.model);
+        }
+        if (!TextUtils.isEmpty(input.key)) {
+            keyCell.setText(input.key);
+        }
+        forceCustomPreset = false;
+        updatingFields = false;
+        updateFormState();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+    }
+
+    private void showTestingProgressDialog() {
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog(activity, 3);
+        dialog.setOnCancelListener(d -> cancelTesting());
+        testingProgressDialog = dialog;
+        showDialog(dialog);
+    }
+
+    private void cancelTesting() {
+        stopTestingRequest();
+        clearTestingState();
+    }
+
+    private void stopTestingRequest() {
+        if (testingClient != null && !TextUtils.isEmpty(testingRequestId)) {
+            testingClient.stopRequest(testingRequestId);
+        }
+    }
+
+    private void hideTestingProgressDialog() {
+        if (testingProgressDialog != null) {
+            try {
+                testingProgressDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+        testingProgressDialog = null;
+    }
+
+    private void clearTestingState() {
+        hideTestingProgressDialog();
+        setTesting(false);
+        testingRequestId = null;
+        testingClient = null;
+    }
+
+    private void fetchModels() {
+        String url = getFieldText(urlCell);
+        String key = getFieldText(keyCell);
+        if (!isValidServiceUrl(url)) {
+            showFieldError(urlCell);
+            return;
+        }
+        if (key.isEmpty()) {
+            showFieldError(keyCell);
+            return;
+        }
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        AlertDialog progress = new AlertDialog(activity, 3);
+        progress.show();
+
+        new Thread(() -> {
+            try {
+                List<String> models = fetchModelList(url, key, selectedProtocol);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        progress.dismiss();
+                    } catch (Exception ignored) {
+                    }
+                    if (models.isEmpty()) {
+                        BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AIError)).show();
+                        return;
+                    }
+                    Activity act = getParentActivity();
+                    if (act == null) {
+                        return;
+                    }
+                    String[] items = models.toArray(new String[0]);
+                    new AlertDialog.Builder(act, resourceProvider)
+                            .setTitle(LocaleController.getString(R.string.AIChatServiceModel))
+                            .setItems(items, (dialog, which) -> {
+                                modelCell.setText(items[which]);
+                                updateFormState();
+                            })
+                            .show();
+                });
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : LocaleController.getString(R.string.AIError);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        progress.dismiss();
+                    } catch (Exception ignored) {
+                    }
+                    BulletinFactory.of(this).createErrorBulletin(msg).show();
+                });
+            }
+        }).start();
+    }
+
+    private static List<String> fetchModelList(String baseUrl, String apiKey, int protocol) throws Exception {
+        OkHttpClient client = new OkHttpClient.Builder()
+                .dns(DnsFactory.INSTANCE)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build();
+
+        String normalized = trimTrailingSlashes(baseUrl);
+        Request.Builder rb = new Request.Builder().get();
+        if (protocol == Service.PROTOCOL_GEMINI) {
+            String geminiBase = NativeChatClient.nativeBaseUrl(normalized, Service.PROTOCOL_GEMINI);
+            rb.url(geminiBase + "/models").header("x-goog-api-key", apiKey);
+        } else if (protocol == Service.PROTOCOL_CLAUDE) {
+            String claudeBase = NativeChatClient.nativeBaseUrl(normalized, Service.PROTOCOL_CLAUDE);
+            rb.url(claudeBase + "/models")
+                    .header("x-api-key", apiKey)
+                    .header("anthropic-version", "2023-06-01");
+        } else {
+            rb.url(normalized + "/models").header("Authorization", "Bearer " + apiKey);
+        }
+
+        List<String> result = new ArrayList<>();
+        try (Response resp = client.newCall(rb.build()).execute()) {
+            String body = resp.body() != null ? resp.body().string() : "";
+            if (!resp.isSuccessful()) {
+                throw new Exception("HTTP " + resp.code());
+            }
+            JSONObject json = new JSONObject(body);
+            if (protocol == Service.PROTOCOL_GEMINI) {
+                JSONArray models = json.optJSONArray("models");
+                if (models != null) {
+                    for (int i = 0; i < models.length(); i++) {
+                        JSONObject m = models.optJSONObject(i);
+                        if (m == null) continue;
+                        String name = m.optString("name", "");
+                        if (name.startsWith("models/")) name = name.substring("models/".length());
+                        if (!name.isEmpty()) result.add(name);
+                    }
+                }
+            } else {
+                JSONArray data = json.optJSONArray("data");
+                if (data != null) {
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject m = data.optJSONObject(i);
+                        if (m == null) continue;
+                        String id = m.optString("id", "");
+                        if (!id.isEmpty()) result.add(id);
+                    }
+                }
+            }
+        }
+        Collections.sort(result);
+        return result;
+    }
+
+    private void confirmDeleteService() {
+        Activity activity = getParentActivity();
+        if (currentService == null || activity == null) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(LocaleController.getString(R.string.Delete))
+                .setMessage(AndroidUtilities.replaceTags(
+                        LocaleController.formatString(R.string.AIChatDeleteServiceInfo, currentService.getShortModel())))
+                .setPositiveButton(LocaleController.getString(R.string.Delete), (d, w) -> deleteCurrentService())
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create();
+        showDialog(dialog);
+        View button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (button instanceof TextView) {
+            ((TextView) button).setTextColor(Theme.getColor(Theme.key_text_RedBold));
+        }
+    }
+
+    private void deleteCurrentService() {
+        if (currentService == null) {
+            return;
+        }
+        boolean wasSelected = currentService.isSelected();
+        if (AiController.getInstance().removeService(currentService)) {
+            if (wasSelected) {
+                AiConfig.clearSelectedService();
+                if (!AiController.getInstance().isServicesEmpty()) {
+                    AiConfig.setSelectedServices(AiController.getInstance().getAll().get(0));
+                }
+            }
+            getNotificationCenter().postNotificationName(NotificationCenter.servicesUpdated);
+            finishFragment();
+        }
+    }
+
+    private void updateClipboardState(boolean updateList) {
+        Context context = fragmentView != null ? fragmentView.getContext() : getContext();
+        updateClipboardState(context, updateList);
+    }
+
+    private void updateClipboardState(Context context, boolean updateList) {
+        if (clipboardManager == null || context == null || !hasFields()) {
+            return;
+        }
+        boolean oldHasPaste = pasteInput != null;
+        boolean oldHasFields = pasteInput != null && pasteInput.hasServiceFields();
+
+        String clipText = readClipboardText(context);
+        ParsedServiceInput parsed = parseServiceInput(clipText);
+        if (parsed != null && parsed.differsFrom(getFieldText(urlCell), getFieldText(modelCell), getFieldText(keyCell))) {
+            pasteInput = parsed;
+            pasteString = clipText;
+        } else {
+            pasteInput = null;
+            pasteString = null;
+        }
+
+        boolean newHasPaste = pasteInput != null;
+        boolean newHasFields = pasteInput != null && pasteInput.hasServiceFields();
+        if (updateList && fragmentView != null && listView != null && listView.adapter != null) {
+            if (oldHasPaste != newHasPaste || oldHasFields != newHasFields) {
+                listView.adapter.update(true);
+            }
+        }
+    }
+
+    private String readClipboardText(Context context) {
+        if (clipboardManager == null) {
+            return null;
+        }
+        try {
+            ClipData clip = clipboardManager.getPrimaryClip();
+            if (clip == null || clip.getItemCount() <= 0) {
+                return null;
+            }
+            CharSequence text = clip.getItemAt(0).coerceToText(context);
+            return text != null ? text.toString() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private ParsedServiceInput parseServiceInput(String text) {
+        if (TextUtils.isEmpty(text)) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] rawLines = trimmed.split("\\r?\\n");
+        ArrayList<String> lines = new ArrayList<>();
+        for (String line : rawLines) {
+            String t = line.trim();
+            if (!t.isEmpty()) {
+                lines.add(t);
+            }
+        }
+        if (lines.size() >= 3 && isLikelyService(lines.get(0), lines.get(1), lines.get(2))) {
+            return new ParsedServiceInput(lines.get(0), lines.get(1), lines.get(2));
+        }
+        for (int i = 0; i <= lines.size() - 3; i++) {
+            if (isLikelyService(lines.get(i), lines.get(i + 1), lines.get(i + 2))) {
+                return new ParsedServiceInput(lines.get(i), lines.get(i + 1), lines.get(i + 2));
+            }
+        }
+        if (lines.size() == 1 && isLikelyApiKey(trimmed)) {
+            return new ParsedServiceInput(null, null, trimmed);
+        }
+        return null;
+    }
+
+    private boolean isLikelyService(String url, String model, String key) {
+        return isLikelyServiceUrl(url) && isLikelyModel(model) && isLikelyApiKey(key);
+    }
+
+    private boolean isLikelyServiceUrl(String text) {
+        return !TextUtils.isEmpty(text) && (text.startsWith("https://") || text.startsWith("http://"));
+    }
+
+    private boolean isLikelyModel(String text) {
+        return !TextUtils.isEmpty(text) && text.length() <= 128 && !WHITESPACE_PATTERN.matcher(text).matches();
+    }
+
+    private boolean isLikelyApiKey(String text) {
+        return !TextUtils.isEmpty(text) && text.length() >= 20 && text.length() <= 512 && API_KEY_PATTERN.matcher(text).matches();
+    }
+
+    private boolean hasFields() {
+        return urlCell != null && modelCell != null && keyCell != null;
+    }
+
+    private static String getFieldText(EditTextCell field) {
+        if (field == null || field.getText() == null) {
+            return "";
+        }
+        return field.getText().toString().trim();
+    }
+
+    private static String safeString(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String trimTrailingSlashes(String value) {
+        if (value == null) return "";
+        String s = value.trim();
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    private static final class ServicePreset {
+        final String name;
+        final String url;
+        final String model;
+        final int protocol;
+
+        ServicePreset(String name, String url, String model, int protocol) {
+            this.name = name;
+            this.url = url;
+            this.model = model;
+            this.protocol = protocol;
+        }
+    }
+
+    private static final class ParsedServiceInput {
+        final String url;
+        final String model;
+        final String key;
+
+        ParsedServiceInput(String url, String model, String key) {
+            this.url = url;
+            this.model = model;
+            this.key = key;
+        }
+
+        boolean hasServiceFields() {
+            return !TextUtils.isEmpty(url) || !TextUtils.isEmpty(model);
+        }
+
+        boolean differsFrom(String currentUrl, String currentModel, String currentKey) {
+            if (!TextUtils.isEmpty(url) && !Objects.equals(url, currentUrl)) {
+                return true;
+            }
+            if (!TextUtils.isEmpty(model) && !Objects.equals(model, currentModel)) {
+                return true;
+            }
+            return !TextUtils.isEmpty(key) && !Objects.equals(key, currentKey);
         }
     }
 }

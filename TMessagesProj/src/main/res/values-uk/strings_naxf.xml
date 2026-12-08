@@ -345,4 +345,11 @@
     <string name="FeedOfficialNewsAccountUnavailable">Цей обліковий запис ще не має доступу.</string>
     <string name="FeedSwitchToOfficialNews">Перемкнути на офіційні News</string>
     <string name="FeedSwitchToCustom">Перемкнути на власну стрічку</string>
+    <string name="AIChatPasteService">Вставити сервіс</string>
+    <string name="AIChatPasteKey">Вставити API-ключ</string>
+    <string name="AIChatTestAndSave">Перевірити та зберегти</string>
+    <string name="AIChatServiceAlreadyExists">Сервіс уже існує</string>
+    <string name="AIChatServiceAlreadyExistsInfo">Натомість вибрано наявний сервіс.</string>
+    <string name="AIChatServiceDuplicate">Сервіс із такими налаштуваннями вже існує.</string>
+    <string name="AIChatDeleteServiceInfo">Ви впевнені, що хочете видалити **%1$s**?</string>
 </resources>

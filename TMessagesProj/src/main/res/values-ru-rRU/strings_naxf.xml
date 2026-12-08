@@ -418,4 +418,11 @@
     <string name="FeedOfficialNewsAccountUnavailable">У этого аккаунта пока нет доступа.</string>
     <string name="FeedSwitchToOfficialNews">Переключить на официальные News</string>
     <string name="FeedSwitchToCustom">Переключить на свою ленту</string>
+    <string name="AIChatPasteService">Вставить сервис</string>
+    <string name="AIChatPasteKey">Вставить API-ключ</string>
+    <string name="AIChatTestAndSave">Проверить и сохранить</string>
+    <string name="AIChatServiceAlreadyExists">Сервис уже существует</string>
+    <string name="AIChatServiceAlreadyExistsInfo">Вместо этого выбран существующий сервис.</string>
+    <string name="AIChatServiceDuplicate">Сервис с такими настройками уже существует.</string>
+    <string name="AIChatDeleteServiceInfo">Вы уверены, что хотите удалить **%1$s**?</string>
 </resources>

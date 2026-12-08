@@ -418,4 +418,11 @@
     <string name="FeedOfficialNewsAccountUnavailable">目前帳號尚未獲准使用</string>
     <string name="FeedSwitchToOfficialNews">切換為官方 News</string>
     <string name="FeedSwitchToCustom">切換為自訂訂閱流</string>
+    <string name="AIChatPasteService">貼上服務</string>
+    <string name="AIChatPasteKey">貼上 API 金鑰</string>
+    <string name="AIChatTestAndSave">測試並儲存</string>
+    <string name="AIChatServiceAlreadyExists">服務已存在</string>
+    <string name="AIChatServiceAlreadyExistsInfo">已自動選取現有服務。</string>
+    <string name="AIChatServiceDuplicate">已存在相同設定的服務。</string>
+    <string name="AIChatDeleteServiceInfo">確定要刪除 **%1$s** 嗎？</string>
 </resources>
