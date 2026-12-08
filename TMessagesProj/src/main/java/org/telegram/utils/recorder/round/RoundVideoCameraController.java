@@ -357,6 +357,7 @@ final class RoundVideoCameraController {
         exposureSettledResults = 0;
         faceExposureSteps = 0;
         faceExposureCameraId = null;
+        brightScene = false;
         previewTransformEnabled = true;
         segmentStartedNs = SystemClock.elapsedRealtimeNanos();
         resetPreviewFrameMetrics();
@@ -1630,7 +1631,8 @@ final class RoundVideoCameraController {
     private static final float FACE_EXPOSURE_DEADBAND_EV = 0.4f;
     /** Share of the wanted change made at once; the rest follows on the next look. */
     private static final float FACE_EXPOSURE_GAIN = 0.6f;
-    private static final float FACE_EXPOSURE_MAXIMUM_CHANGE_EV = 0.67f;
+    private static final float FACE_EXPOSURE_MAXIMUM_DARKENING_EV = 0.67f;
+    private static final float FACE_EXPOSURE_MAXIMUM_BRIGHTENING_EV = 1f;
     /** How far the exposure may move from what the Brightness setting asks for. */
     private static final float FACE_EXPOSURE_MAXIMUM_EV = 2f;
     private static final float FACE_EXPOSURE_MINIMUM_EV = -2.5f;
@@ -1638,6 +1640,19 @@ final class RoundVideoCameraController {
     private static final float FACE_EXPOSURE_HIGHLIGHT_PULL_EV = 1f;
     /** Stops kept free below the point where highlights would blow. */
     private static final float FACE_EXPOSURE_HIGHLIGHT_MARGIN_EV = 0.3f;
+    /**
+     * Stops a face may be left under its brightness to save highlights, in a bright scene. In
+     * a dim one nothing is held back for highlights at all: the sensor is at its limit there,
+     * and a picture brightened back afterwards comes out grainy and grey.
+     */
+    private static final float FACE_EXPOSURE_HIGHLIGHT_ROOM_EV = 1.1f;
+    /**
+     * Sensor gain the scene asks for, as ISO at the full frame time and the camera's own
+     * exposure, up to which it counts as bright and from which as dim.
+     */
+    private static final float BRIGHT_SCENE_ISO = 300f;
+    private static final float DIM_SCENE_ISO = 500f;
+    private static final float FULL_FRAME_EXPOSURE_NS = 33_000_000f;
     /** Time the camera gets to act on one change before the picture is looked at again. */
     private static final long FACE_EXPOSURE_INTERVAL_NS = 300_000_000L;
     /** Exposure compensation steps added by {@link #trackFaceExposure}. */
@@ -1647,6 +1662,7 @@ final class RoundVideoCameraController {
     /** Exposure compensation steps of the request now repeating for the recording camera. */
     private int requestedExposureSteps;
     private final float[] exposureMeter = new float[3];
+    private boolean brightScene;
 
     /**
      * Exposes for the face without giving up the highlights. The camera's own auto exposure
@@ -1655,12 +1671,15 @@ final class RoundVideoCameraController {
      * follows them in small steps, each only after the camera has settled on the previous one:
      *
      * <ul>
-     * <li>blown highlights pull the exposure down, as far as the face (or without one the
-     * picture) can still be brightened back by the tone curves;</li>
-     * <li>a face away from its brightness pulls the exposure towards it, upwards only into the
-     * room the highlights leave;</li>
-     * <li>without a face the exposure returns to the camera's own, under the same limit.</li>
+     * <li>a face away from its brightness pulls the exposure towards it;</li>
+     * <li>without a face the exposure returns to the camera's own;</li>
+     * <li>in a bright scene blown highlights pull the exposure down, and limit how far it is
+     * raised: with a face a little below its brightness, without one as far as the darker part
+     * of the picture allows. The second tone curve brightens the rest back.</li>
      * </ul>
+     *
+     * <p>A dim scene gets no such protection. Its window or lamp blows out, as it does with the
+     * camera's own exposure, because the alternative is a grainy face.
      */
     private void trackFaceExposure(@NonNull TotalCaptureResult result) {
         RoundVideoGlProcessor processor = glProcessor;
@@ -1681,25 +1700,49 @@ final class RoundVideoCameraController {
         float highlightRoomEv = exposureMeter[1];
         float shadowRoomEv = exposureMeter[2];
         if (Float.isNaN(highlightRoomEv) || Float.isNaN(shadowRoomEv)) return;
+        Integer sensitivity = result.get(CaptureResult.SENSOR_SENSITIVITY);
+        if (sensitivity != null) {
+            Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+            Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            // What the scene asks for, not what the steps taken here made of it.
+            float iso = sensitivity * (boost == null ? 100 : boost) / 100f
+                    * (exposureNs == null ? 1f : Math.min(1f, exposureNs / FULL_FRAME_EXPOSURE_NS))
+                    * (float) Math.pow(2.0, -faceExposureSteps * stepEv);
+            if (iso <= BRIGHT_SCENE_ISO) {
+                brightScene = true;
+            } else if (iso >= DIM_SCENE_ISO) {
+                brightScene = false;
+            }
+        }
         boolean face = !Float.isNaN(faceEv);
         float wantedEv = face ? faceEv : -faceExposureSteps * stepEv;
         float changeEv;
-        if (highlightRoomEv < 0f) {
-            changeEv = Math.min(wantedEv, Math.max(-FACE_EXPOSURE_HIGHLIGHT_PULL_EV, -shadowRoomEv));
-        } else if (wantedEv > 0f) {
-            changeEv = Math.min(
-                    wantedEv,
-                    Math.max(highlightRoomEv - FACE_EXPOSURE_HIGHLIGHT_MARGIN_EV, -shadowRoomEv)
-            );
-        } else {
+        if (!brightScene) {
             changeEv = wantedEv;
+        } else {
+            if (face) {
+                shadowRoomEv = FACE_EXPOSURE_HIGHLIGHT_ROOM_EV - faceEv;
+            }
+            if (highlightRoomEv < 0f) {
+                changeEv = Math.min(
+                        wantedEv,
+                        Math.max(-FACE_EXPOSURE_HIGHLIGHT_PULL_EV, -shadowRoomEv)
+                );
+            } else if (wantedEv > 0f) {
+                changeEv = Math.min(
+                        wantedEv,
+                        Math.max(highlightRoomEv - FACE_EXPOSURE_HIGHLIGHT_MARGIN_EV, -shadowRoomEv)
+                );
+            } else {
+                changeEv = wantedEv;
+            }
         }
         int change = 0;
         if (Math.abs(changeEv) > FACE_EXPOSURE_DEADBAND_EV) {
             change = Math.round(clamp(
                     changeEv * FACE_EXPOSURE_GAIN,
-                    -FACE_EXPOSURE_MAXIMUM_CHANGE_EV,
-                    FACE_EXPOSURE_MAXIMUM_CHANGE_EV
+                    -FACE_EXPOSURE_MAXIMUM_DARKENING_EV,
+                    FACE_EXPOSURE_MAXIMUM_BRIGHTENING_EV
             ) / stepEv);
         } else if (!face && faceExposureSteps > 0) {
             // The last steps back to the camera's own exposure; darker is always safe.
@@ -1713,13 +1756,15 @@ final class RoundVideoCameraController {
                         faceExposureSteps + change
                 )
         );
+        processor.setExposureTrimEv(wanted * stepEv, brightScene);
         if (wanted == faceExposureSteps) return;
         diagnostics.log("face exposure: steps " + faceExposureSteps + " -> " + wanted
                 + ", faceEv=" + faceEv + ", highlightRoomEv=" + highlightRoomEv
-                + ", shadowRoomEv=" + shadowRoomEv + ", aeState=" + state);
+                + ", shadowRoomEv=" + shadowRoomEv + ", bright=" + brightScene
+                + ", iso=" + sensitivity
+                + ", aeState=" + state);
         faceExposureSteps = wanted;
         faceExposureChangedNs = nowNs;
-        processor.setExposureTrimEv(wanted * stepEv);
         applyRepeatingRequest();
     }
 
@@ -1864,7 +1909,7 @@ final class RoundVideoCameraController {
             faceExposureCameraId = selection.id;
             faceExposureSteps = 0;
             RoundVideoGlProcessor processor = glProcessor;
-            if (processor != null) processor.setExposureTrimEv(0f);
+            if (processor != null) processor.setExposureTrimEv(0f, false);
         }
         int exposureSteps = applyExposureBoost(
                 builder,
