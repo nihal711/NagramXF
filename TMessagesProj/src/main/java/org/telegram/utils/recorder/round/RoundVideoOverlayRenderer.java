@@ -60,9 +60,12 @@ final class RoundVideoOverlayRenderer {
     private static final float METER_STOPS_PER_DOUBLING = 2.2f;
     /**
      * Share of the picture that must be clearly skin before it may steer the camera's
-     * exposure, see {@link #looksClearlyLikeSkin}.
+     * exposure, see {@link #looksClearlyLikeSkin}, and the smaller share at which it goes on
+     * doing so. A face held at arm's length in front of a window is about a tenth of the
+     * picture, so the bar sits well under that.
      */
-    private static final float METER_CLEAR_SKIN_SHARE = 0.1f;
+    private static final float METER_CLEAR_SKIN_SHARE = 0.05f;
+    private static final float METER_CLEAR_SKIN_KEPT_SHARE = 0.03f;
     /**
      * The camera may darken the picture to save its highlights until the face, or without one
      * the picture, is down to this share of its target: about as far as it can be brightened
@@ -362,6 +365,7 @@ final class RoundVideoOverlayRenderer {
     /** Written on the camera thread, read on the GL thread. */
     private volatile float exposureTrimEv;
     private volatile boolean recoverAllowed;
+    private boolean faceFound;
     private float meteredExposureTrimEv;
     /** Written on the GL thread, read on the camera thread, see the getters. */
     private volatile float faceExposureErrorEv = Float.NaN;
@@ -603,10 +607,10 @@ final class RoundVideoOverlayRenderer {
                     skinLumaSum += luma;
                     skinLiftedSum += lifted;
                     skinCount++;
-                    if (looksClearlyLikeSkin(red, green, blue, luma)) {
-                        clearSkinLumaSum += luma;
-                        clearSkinCount++;
-                    }
+                }
+                if (looksClearlyLikeSkin(red, green, blue, luma)) {
+                    clearSkinLumaSum += luma;
+                    clearSkinCount++;
                 }
             }
         }
@@ -632,7 +636,9 @@ final class RoundVideoOverlayRenderer {
             darkCount += taken;
         }
         float darkLuma = (float) (darkLumaSum / darkCount);
-        boolean face = clearSkinCount >= count * METER_CLEAR_SKIN_SHARE;
+        boolean face = clearSkinCount
+                >= count * (faceFound ? METER_CLEAR_SKIN_KEPT_SHARE : METER_CLEAR_SKIN_SHARE);
+        faceFound = face;
         if (face) {
             float faceLuma = (float) (clearSkinLumaSum / clearSkinCount);
             faceExposureErrorEv = stops(meterSkinTargetLuma * METER_CAMERA_SKIN_SHARE / faceLuma);
@@ -753,12 +759,19 @@ final class RoundVideoOverlayRenderer {
     }
 
     /**
-     * A stricter test than {@link #looksLikeSkin} that a cream wall or pale wood does not pass.
-     * The camera's exposure follows only these pixels: unlike the Shadows curve it can also
-     * darken the picture, so a wall mistaken for a face would cost more.
+     * A stricter test of color than {@link #looksLikeSkin}, which a cream wall or pale wood
+     * does not pass. The camera's exposure follows only these pixels: unlike the Shadows curve
+     * it can also darken the picture, so a wall mistaken for a face would cost more.
+     *
+     * <p>It reaches further into the dark than the other test. The face this is most needed
+     * for, one in front of a window, comes out of the camera at a tenth of full brightness.
      */
     private static boolean looksClearlyLikeSkin(float red, float green, float blue, float luma) {
-        return (red - green) / luma > 0.18f && (green - blue) / luma > 0.1f;
+        if (luma < 0.05f || luma > 0.95f) return false;
+        float redOverGreen = (red - green) / luma;
+        float greenOverBlue = (green - blue) / luma;
+        return redOverGreen > 0.18f && redOverGreen < 0.5f
+                && greenOverBlue > 0.1f && greenOverBlue < 0.5f;
     }
 
     /** The part of the Shadows curve that depends on brightness, the same as in the shader. */
