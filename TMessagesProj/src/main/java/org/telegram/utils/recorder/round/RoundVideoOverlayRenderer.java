@@ -50,6 +50,43 @@ final class RoundVideoOverlayRenderer {
      */
     private static final float METER_SKIN_SHARE_START = 0.05f;
     private static final float METER_SKIN_SHARE_FULL = 0.15f;
+    /**
+     * Share of the skin target the camera itself should deliver; the Shadows curve adds the
+     * rest. Below 1 so that a face is finished by brightening, which the curve can do, and
+     * never needs darkening, which it cannot.
+     */
+    private static final float METER_CAMERA_SKIN_SHARE = 0.85f;
+    /** Stops per doubling of a pixel value, for a camera picture's usual tone curve. */
+    private static final float METER_STOPS_PER_DOUBLING = 2.2f;
+    /**
+     * Share of the picture that must be clearly skin before it may steer the camera's
+     * exposure, see {@link #looksClearlyLikeSkin}.
+     */
+    private static final float METER_CLEAR_SKIN_SHARE = 0.1f;
+    /**
+     * The camera may darken the picture to save its highlights until the face, or without one
+     * the picture, is down to this share of its target: about as far as it can be brightened
+     * back without falling apart.
+     */
+    private static final float METER_SHADOW_FLOOR_SHARE = 0.45f;
+    /** Highlights count as blown when this share of the picture is at or above the level. */
+    private static final float METER_HIGHLIGHT_SHARE = 0.03f;
+    private static final float METER_HIGHLIGHT_LEVEL = 0.96f;
+    /** Reported as the room highlights have left when they are blown. */
+    private static final float METER_HIGHLIGHTS_BLOWN_EV = -1f;
+    /** Limit of {@link #recover}, a gain of four in the deepest shadows. */
+    private static final float METER_MAXIMUM_RECOVER = 3f;
+    /** Stops of darkening by the camera at which {@link #recover} may reach its limit. */
+    private static final float METER_FULL_RECOVER_EV = 1f;
+    /**
+     * The darker part of the picture: this share of its pixels, counted from the darkest. With
+     * its highlights saved, a picture without a face is judged by this part alone.
+     */
+    private static final float METER_DARK_PART_SHARE = 0.7f;
+    /** Where the second tone curve brings the darker part, as a share of the picture target. */
+    private static final float METER_DARK_PART_TARGET_SHARE = 0.5f;
+    /** The camera stops darkening when the darker part falls to this level. */
+    private static final float METER_DARK_PART_FLOOR = 0.025f;
 
     private static final int TEXTURE_BLUR = 0;
     private static final int TEXTURE_BLUR_TEMP = 1;
@@ -315,6 +352,20 @@ final class RoundVideoOverlayRenderer {
     private long meterStartedNs;
     private long lastMeterNs;
     private int meterFrame;
+    private final int[] meterHistogram = new int[256];
+    private final int[] meterLumaHistogram = new int[256];
+    /**
+     * Strength of the second tone curve, which brightens back what the camera darkened to save
+     * the highlights, see {@link #setExposureTrimEv}.
+     */
+    private float recover;
+    /** Written on the camera thread, read on the GL thread. */
+    private volatile float exposureTrimEv;
+    private float meteredExposureTrimEv;
+    /** Written on the GL thread, read on the camera thread, see the getters. */
+    private volatile float faceExposureErrorEv = Float.NaN;
+    private volatile float highlightRoomEv = Float.NaN;
+    private volatile float shadowRoomEv = Float.NaN;
 
     RoundVideoOverlayRenderer(
             int outputSize,
@@ -491,7 +542,12 @@ final class RoundVideoOverlayRenderer {
      */
     void meter(int cameraTexture, @NonNull float[] textureMatrix, long frameTimeNs) {
         if (meterProgram == null) return;
-        if (meterStartedNs == 0) meterStartedNs = frameTimeNs;
+        float trimEv = exposureTrimEv;
+        if (meterStartedNs == 0 || trimEv != meteredExposureTrimEv) {
+            // The camera is about to change the picture: follow it closely for a while.
+            meteredExposureTrimEv = trimEv;
+            meterStartedNs = frameTimeNs;
+        }
         boolean settling = !liftMeasured || frameTimeNs - meterStartedNs < METER_SETTLING_NS;
         if (!settling && meterFrame++ % METER_SETTLED_INTERVAL != 0) return;
 
@@ -520,8 +576,12 @@ final class RoundVideoOverlayRenderer {
         double liftedSum = 0.0;
         double skinLumaSum = 0.0;
         double skinLiftedSum = 0.0;
+        double clearSkinLumaSum = 0.0;
         int count = 0;
         int skinCount = 0;
+        int clearSkinCount = 0;
+        java.util.Arrays.fill(meterHistogram, 0);
+        java.util.Arrays.fill(meterLumaHistogram, 0);
         for (int y = 0; y < METER_SIZE; y++) {
             float dy = y - center;
             for (int x = 0; x < METER_SIZE; x++) {
@@ -536,23 +596,66 @@ final class RoundVideoOverlayRenderer {
                 lumaSum += luma;
                 liftedSum += lifted;
                 count++;
+                meterHistogram[Math.round(Math.max(red, Math.max(green, blue)) * 255f)]++;
+                meterLumaHistogram[Math.min(255, Math.round(luma * 255f))]++;
                 if (looksLikeSkin(red, green, blue, luma)) {
                     skinLumaSum += luma;
                     skinLiftedSum += lifted;
                     skinCount++;
+                    if (looksClearlyLikeSkin(red, green, blue, luma)) {
+                        clearSkinLumaSum += luma;
+                        clearSkinCount++;
+                    }
                 }
             }
         }
         if (count == 0) return;
         float meanLuma = (float) (lumaSum / count);
         float meanLifted = (float) (liftedSum / count);
-        if (meanLuma < METER_MINIMUM_LUMA || meanLifted <= 0f) return;
-        float wanted = (meterTargetLuma - meanLuma) / meanLifted;
         float skinShare = skinCount / (float) count;
+        if (meanLuma < METER_MINIMUM_LUMA || meanLifted <= 0f) {
+            faceExposureErrorEv = Float.NaN;
+            highlightRoomEv = Float.NaN;
+            shadowRoomEv = Float.NaN;
+            return;
+        }
+        int darkLimit = Math.max(1, Math.round(count * METER_DARK_PART_SHARE));
+        int darkCount = 0;
+        double darkLumaSum = 0.0;
+        double darkLiftedSum = 0.0;
+        for (int value = 0; value < 256 && darkCount < darkLimit; value++) {
+            int taken = Math.min(meterLumaHistogram[value], darkLimit - darkCount);
+            float valueLuma = value / 255f;
+            darkLumaSum += taken * valueLuma;
+            darkLiftedSum += taken * valueLuma * meterShape[value];
+            darkCount += taken;
+        }
+        float darkLuma = (float) (darkLumaSum / darkCount);
+        boolean face = clearSkinCount >= count * METER_CLEAR_SKIN_SHARE;
+        if (face) {
+            float faceLuma = (float) (clearSkinLumaSum / clearSkinCount);
+            faceExposureErrorEv = stops(meterSkinTargetLuma * METER_CAMERA_SKIN_SHARE / faceLuma);
+            shadowRoomEv = stops(faceLuma / (meterSkinTargetLuma * METER_SHADOW_FLOOR_SHARE));
+        } else {
+            faceExposureErrorEv = Float.NaN;
+            shadowRoomEv = stops(Math.max(darkLuma, 0.001f) / METER_DARK_PART_FLOOR);
+        }
+        int brightest = 255;
+        for (int above = 0; brightest > 0; brightest--) {
+            above += meterHistogram[brightest];
+            if (above > count * METER_HIGHLIGHT_SHARE) break;
+        }
+        float highlight = brightest / 255f;
+        highlightRoomEv = highlight >= METER_HIGHLIGHT_LEVEL
+                ? METER_HIGHLIGHTS_BLOWN_EV
+                : stops(METER_HIGHLIGHT_LEVEL / Math.max(highlight, METER_MINIMUM_LUMA));
+
+        float wanted = (meterTargetLuma - meanLuma) / meanLifted;
+        float weight = 0f;
         if (skinShare > METER_SKIN_SHARE_START && skinLiftedSum > 0.0) {
             float skinWanted = (float) ((meterSkinTargetLuma - skinLumaSum / skinCount)
                     / (skinLiftedSum / skinCount));
-            float weight = Math.min(
+            weight = Math.min(
                     1f,
                     (skinShare - METER_SKIN_SHARE_START)
                             / (METER_SKIN_SHARE_FULL - METER_SKIN_SHARE_START)
@@ -560,17 +663,77 @@ final class RoundVideoOverlayRenderer {
             wanted += (skinWanted - wanted) * weight;
         }
         wanted = Math.max(0f, Math.min(meterMaximumLift, wanted));
+        // The second curve works only on a picture the camera darkened to save its highlights,
+        // so a dim room without bright parts looks as before. It finishes the face, or without
+        // one brings up the darker part of the picture.
+        float wantedRecover = 0f;
+        if (trimEv < 0f) {
+            float after = (float) ((darkLumaSum + wanted * darkLiftedSum) / darkCount);
+            float gain = meterTargetLuma * METER_DARK_PART_TARGET_SHARE / Math.max(after, 0.001f);
+            if (weight > 0f) {
+                float skinAfter = (float) ((skinLumaSum + wanted * skinLiftedSum) / skinCount);
+                gain += (meterSkinTargetLuma / skinAfter - gain) * weight;
+                after += (skinAfter - after) * weight;
+            }
+            if (gain > 1f) {
+                wantedRecover = Math.min(
+                        METER_MAXIMUM_RECOVER * Math.min(1f, -trimEv / METER_FULL_RECOVER_EV),
+                        (gain - 1f) / Math.max(0.05f, 1f - gain * after)
+                );
+            }
+        }
         if (!liftMeasured) {
             lift = wanted;
+            recover = wantedRecover;
             liftMeasured = true;
         } else {
             double timeConstant = settling
                     ? METER_SETTLING_TIME_CONSTANT_NS
                     : METER_TIME_CONSTANT_NS;
             double elapsedNs = Math.max(0L, frameTimeNs - lastMeterNs);
-            lift += (wanted - lift) * (float) (1.0 - Math.exp(-elapsedNs / timeConstant));
+            float share = (float) (1.0 - Math.exp(-elapsedNs / timeConstant));
+            lift += (wanted - lift) * share;
+            recover += (wantedRecover - recover) * share;
         }
         lastMeterNs = frameTimeNs;
+    }
+
+    /**
+     * How many stops more exposure the camera should give for the face to sit where the
+     * Shadows setting wants it; negative when the face is too bright. NaN while no face is in
+     * the picture, or when the Shadows setting is off.
+     */
+    float getFaceExposureErrorEv() {
+        return faceExposureErrorEv;
+    }
+
+    /**
+     * How many stops brighter the camera could go before the highlights blow, or a negative
+     * number when they already are. NaN before the first measurement.
+     */
+    float getHighlightRoomEv() {
+        return highlightRoomEv;
+    }
+
+    /**
+     * How many stops darker the camera could go before the face, or without one the picture,
+     * is too dark to be brightened back; negative when it already is.
+     */
+    float getShadowRoomEv() {
+        return shadowRoomEv;
+    }
+
+    /**
+     * Tells the meter by how many stops the camera's exposure was moved from where its auto
+     * exposure would sit. What was taken away to save the highlights (a negative number) is
+     * given back to the darker parts of the picture by a second tone curve.
+     */
+    void setExposureTrimEv(float trimEv) {
+        exposureTrimEv = trimEv;
+    }
+
+    private static float stops(float ratio) {
+        return (float) (Math.log(ratio) / Math.log(2.0)) * METER_STOPS_PER_DOUBLING;
     }
 
     /**
@@ -584,6 +747,15 @@ final class RoundVideoOverlayRenderer {
         float greenOverBlue = (green - blue) / luma;
         return redOverGreen > 0.1f && redOverGreen < 0.5f
                 && greenOverBlue > 0.04f && greenOverBlue < 0.5f;
+    }
+
+    /**
+     * A stricter test than {@link #looksLikeSkin} that a cream wall or pale wood does not pass.
+     * The camera's exposure follows only these pixels: unlike the Shadows curve it can also
+     * darken the picture, so a wall mistaken for a face would cost more.
+     */
+    private static boolean looksClearlyLikeSkin(float red, float green, float blue, float luma) {
+        return (red - green) / luma > 0.18f && (green - blue) / luma > 0.1f;
     }
 
     /** The part of the Shadows curve that depends on brightness, the same as in the shader. */
@@ -640,6 +812,9 @@ final class RoundVideoOverlayRenderer {
         liftMeasured = false;
         meterStartedNs = 0;
         meterFrame = 0;
+        faceExposureErrorEv = Float.NaN;
+        highlightRoomEv = Float.NaN;
+        shadowRoomEv = Float.NaN;
     }
 
     void captureSwitchFrame(
@@ -1042,6 +1217,7 @@ final class RoundVideoOverlayRenderer {
         );
         GLES20.glUniformMatrix4fv(program.textureMatrixHandle, 1, false, textureMatrix, 0);
         if (program.liftHandle >= 0) GLES20.glUniform1f(program.liftHandle, lift);
+        if (program.recoverHandle >= 0) GLES20.glUniform1f(program.recoverHandle, recover);
     }
 
     private void bindProgram(Program program, int textureOffset, int vertexOffset) {
@@ -1480,6 +1656,7 @@ final class RoundVideoOverlayRenderer {
         StringBuilder function = new StringBuilder(640);
         if (lift) {
             function.append("uniform float uLift;\n");
+            function.append("uniform float uRecover;\n");
         }
         function.append("vec3 grade(vec3 color) {\n");
         if (redGain != 1f || greenGain != 1f || blueGain != 1f) {
@@ -1499,7 +1676,11 @@ final class RoundVideoOverlayRenderer {
             function.append("    float luma = dot(color, weights);\n")
                     .append("    float dark = max(1.0 - luma, 0.0);\n")
                     .append("    color = min(color * (1.0 + uLift * dark * sqrt(dark)")
-                    .append(" * luma / (luma + 0.02)), vec3(1.0));\n");
+                    .append(" * luma / (luma + 0.02)), vec3(1.0));\n")
+                    .append("    float lifted = dot(color, weights);\n")
+                    .append("    color = min(color * (1.0 + uRecover * max(1.0 - lifted, 0.0)")
+                    .append(" / (1.0 + uRecover * lifted) * lifted / (lifted + 0.02)),")
+                    .append(" vec3(1.0));\n");
         }
         if (soften) {
             function.append("    color = mix(vec3(dot(color, weights)), color, ")
@@ -1593,11 +1774,13 @@ final class RoundVideoOverlayRenderer {
         final int textureMatrixHandle;
         /** -1 in a shader whose grade has no Shadows curve. */
         final int liftHandle;
+        final int recoverHandle;
 
         CameraProgram(String fragmentShaderSource) {
             super(CAMERA_VERTEX_SHADER, fragmentShaderSource);
             textureMatrixHandle = GLES20.glGetUniformLocation(program, "uTextureMatrix");
             liftHandle = GLES20.glGetUniformLocation(program, "uLift");
+            recoverHandle = GLES20.glGetUniformLocation(program, "uRecover");
         }
     }
 
