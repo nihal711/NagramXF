@@ -85,7 +85,7 @@ final class RoundVideoGlProcessor {
     private final int[] eglSurfaceValue = new int[1];
     private final float[] textureMatrix = new float[16];
     private final float[] secondaryTextureMatrix = new float[16];
-    private RoundVideoOverlayRenderer overlayRenderer;
+    private volatile RoundVideoOverlayRenderer overlayRenderer;
     private int gpuTimingFrame;
     private int outputSizeCheckFrame;
     private long lastFrameTime;
@@ -438,6 +438,24 @@ final class RoundVideoGlProcessor {
         if (error[0] != null) {
             throw error[0];
         }
+    }
+
+    /**
+     * The picture meter's view of the camera's exposure, see the getters of
+     * {@link RoundVideoOverlayRenderer}: {face error, highlight room, shadow room} in stops,
+     * each NaN when unknown.
+     */
+    void getExposureMeter(@NonNull float[] out) {
+        RoundVideoOverlayRenderer renderer = overlayRenderer;
+        out[0] = renderer == null ? Float.NaN : renderer.getFaceExposureErrorEv();
+        out[1] = renderer == null ? Float.NaN : renderer.getHighlightRoomEv();
+        out[2] = renderer == null ? Float.NaN : renderer.getShadowRoomEv();
+    }
+
+    /** See {@link RoundVideoOverlayRenderer#setExposureTrimEv}. */
+    void setExposureTrimEv(float trimEv) {
+        RoundVideoOverlayRenderer renderer = overlayRenderer;
+        if (renderer != null) renderer.setExposureTrimEv(trimEv);
     }
 
     /**
