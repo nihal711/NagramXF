@@ -23,8 +23,6 @@ import com.exteragram.messenger.ai.network.GenerationCallback;
 import com.exteragram.messenger.ai.network.NativeChatClient;
 import com.exteragram.messenger.preferences.BasePreferencesActivity;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.LocaleController;
@@ -43,13 +41,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import tw.nekomimi.nekogram.utils.DnsFactory;
+import tw.nekomimi.nekogram.llm.net.OpenAICompatClient;
 
 /**
  * Creates or edits an AI service endpoint using provider presets, inline fields, clipboard
@@ -840,56 +834,20 @@ public class EditServiceActivity extends BasePreferencesActivity {
     }
 
     private static List<String> fetchModelList(String baseUrl, String apiKey, int protocol) throws Exception {
-        OkHttpClient client = new OkHttpClient.Builder()
-                .dns(DnsFactory.INSTANCE)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .build();
-
         String normalized = trimTrailingSlashes(baseUrl);
-        Request.Builder rb = new Request.Builder().get();
-        if (protocol == Service.PROTOCOL_GEMINI) {
-            String geminiBase = NativeChatClient.nativeBaseUrl(normalized, Service.PROTOCOL_GEMINI);
-            rb.url(geminiBase + "/models").header("x-goog-api-key", apiKey);
-        } else if (protocol == Service.PROTOCOL_CLAUDE) {
-            String claudeBase = NativeChatClient.nativeBaseUrl(normalized, Service.PROTOCOL_CLAUDE);
-            rb.url(claudeBase + "/models")
-                    .header("x-api-key", apiKey)
-                    .header("anthropic-version", "2023-06-01");
+        OpenAICompatClient.LlmResponse<List<String>> resp;
+        if (protocol == Service.PROTOCOL_CLAUDE || protocol == Service.PROTOCOL_GEMINI) {
+            if (protocol == Service.PROTOCOL_GEMINI && normalized.endsWith("/openai")) {
+                normalized = normalized.substring(0, normalized.length() - "/openai".length());
+            }
+            resp = NativeChatClient.fetchModels(protocol, normalized, apiKey);
         } else {
-            rb.url(normalized + "/models").header("Authorization", "Bearer " + apiKey);
+            resp = OpenAICompatClient.fetchModels(normalized, apiKey);
         }
-
-        List<String> result = new ArrayList<>();
-        try (Response resp = client.newCall(rb.build()).execute()) {
-            String body = resp.body() != null ? resp.body().string() : "";
-            if (!resp.isSuccessful()) {
-                throw new Exception("HTTP " + resp.code());
-            }
-            JSONObject json = new JSONObject(body);
-            if (protocol == Service.PROTOCOL_GEMINI) {
-                JSONArray models = json.optJSONArray("models");
-                if (models != null) {
-                    for (int i = 0; i < models.length(); i++) {
-                        JSONObject m = models.optJSONObject(i);
-                        if (m == null) continue;
-                        String name = m.optString("name", "");
-                        if (name.startsWith("models/")) name = name.substring("models/".length());
-                        if (!name.isEmpty()) result.add(name);
-                    }
-                }
-            } else {
-                JSONArray data = json.optJSONArray("data");
-                if (data != null) {
-                    for (int i = 0; i < data.length(); i++) {
-                        JSONObject m = data.optJSONObject(i);
-                        if (m == null) continue;
-                        String id = m.optString("id", "");
-                        if (!id.isEmpty()) result.add(id);
-                    }
-                }
-            }
+        if (resp.data() == null || resp.data().isEmpty()) {
+            throw new Exception(resp.error() != null ? resp.error() : "No models found");
         }
+        List<String> result = new ArrayList<>(resp.data());
         Collections.sort(result);
         return result;
     }

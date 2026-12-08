@@ -165,7 +165,6 @@ public class ServicesActivity extends BasePreferencesActivity implements Notific
                 confirmDeleteService(service));
         options.setGravity(LocaleController.isRTL ? 3 : 5);
         options.setScrimViewBackground(listView.getClipBackground(view));
-        options.setDismissOnMoveOutside(true);
         options.show();
         return true;
     }
