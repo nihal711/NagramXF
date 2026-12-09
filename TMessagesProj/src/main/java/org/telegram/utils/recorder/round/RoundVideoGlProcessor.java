@@ -440,22 +440,16 @@ final class RoundVideoGlProcessor {
         }
     }
 
-    /**
-     * The picture meter's view of the camera's exposure, see the getters of
-     * {@link RoundVideoOverlayRenderer}: {face error, highlight room, shadow room} in stops,
-     * each NaN when unknown.
-     */
-    void getExposureMeter(@NonNull float[] out) {
+    /** See {@link RoundVideoOverlayRenderer#getFaceExposureErrorEv}. */
+    float getFaceExposureErrorEv() {
         RoundVideoOverlayRenderer renderer = overlayRenderer;
-        out[0] = renderer == null ? Float.NaN : renderer.getFaceExposureErrorEv();
-        out[1] = renderer == null ? Float.NaN : renderer.getHighlightRoomEv();
-        out[2] = renderer == null ? Float.NaN : renderer.getShadowRoomEv();
+        return renderer == null ? Float.NaN : renderer.getFaceExposureErrorEv();
     }
 
     /** See {@link RoundVideoOverlayRenderer#setExposureTrimEv}. */
-    void setExposureTrimEv(float trimEv, boolean brightenBack) {
+    void setExposureTrimEv(float trimEv) {
         RoundVideoOverlayRenderer renderer = overlayRenderer;
-        if (renderer != null) renderer.setExposureTrimEv(trimEv, brightenBack);
+        if (renderer != null) renderer.setExposureTrimEv(trimEv);
     }
 
     /**

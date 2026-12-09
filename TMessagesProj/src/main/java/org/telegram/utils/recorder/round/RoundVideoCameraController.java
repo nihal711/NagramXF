@@ -12,10 +12,10 @@ import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
-import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Build;
 import android.os.Handler;
@@ -357,7 +357,7 @@ final class RoundVideoCameraController {
         exposureSettledResults = 0;
         faceExposureSteps = 0;
         faceExposureCameraId = null;
-        brightScene = false;
+        faceExposureSteadyResults = 0;
         previewTransformEnabled = true;
         segmentStartedNs = SystemClock.elapsedRealtimeNanos();
         resetPreviewFrameMetrics();
@@ -1627,144 +1627,92 @@ final class RoundVideoCameraController {
     private int sceneFlickerCandidate;
     private int sceneFlickerResults;
 
-    /** A change of exposure smaller than this, in stops, is not worth making. */
-    private static final float FACE_EXPOSURE_DEADBAND_EV = 0.4f;
-    /** Share of the wanted change made at once; the rest follows on the next look. */
-    private static final float FACE_EXPOSURE_GAIN = 0.6f;
-    private static final float FACE_EXPOSURE_MAXIMUM_DARKENING_EV = 0.67f;
-    private static final float FACE_EXPOSURE_MAXIMUM_BRIGHTENING_EV = 1f;
-    /** How far the exposure may move from what the Brightness setting asks for. */
+    /** Share of the missing stops asked for at once; the rest is left to the Shadows curve. */
+    private static final float FACE_EXPOSURE_GAIN = 0.8f;
     private static final float FACE_EXPOSURE_MAXIMUM_EV = 2f;
-    private static final float FACE_EXPOSURE_MINIMUM_EV = -2.5f;
-    /** Stops by which blown highlights pull the exposure down per look. */
-    private static final float FACE_EXPOSURE_HIGHLIGHT_PULL_EV = 1f;
-    /** Stops kept free below the point where highlights would blow. */
-    private static final float FACE_EXPOSURE_HIGHLIGHT_MARGIN_EV = 0.3f;
     /**
-     * Stops a face may be left under its brightness to save highlights, in a bright scene. In
-     * a dim one nothing is held back for highlights at all: the sensor is at its limit there,
-     * and a picture brightened back afterwards comes out grainy and grey.
+     * Capture results in a row with auto exposure settled and the exposure it chose unchanged,
+     * before the face may move it. While the camera is still finding its exposure, at the
+     * start or after the picture changed, a face reads too dark or too bright only because of
+     * that, and acting on it makes the brightness swing. For the same reason nothing happens
+     * before the recording has started: this camera reports a settled exposure for a moment
+     * while its first frames are still dark.
      */
-    private static final float FACE_EXPOSURE_HIGHLIGHT_ROOM_EV = 1.1f;
-    /**
-     * Sensor gain the scene asks for, as ISO at the full frame time and the camera's own
-     * exposure, up to which it counts as bright and from which as dim.
-     */
-    private static final float BRIGHT_SCENE_ISO = 300f;
-    private static final float DIM_SCENE_ISO = 500f;
-    private static final float FULL_FRAME_EXPOSURE_NS = 33_000_000f;
-    /** Time the camera gets to act on one change before the picture is looked at again. */
-    private static final long FACE_EXPOSURE_INTERVAL_NS = 300_000_000L;
-    /** Exposure compensation steps added by {@link #trackFaceExposure}. */
+    private static final int FACE_EXPOSURE_STEADY_RESULTS = 3;
+    private static final float FACE_EXPOSURE_STEADY_SHARE = 0.03f;
+    /** Time the camera gets to act on one change before the face is looked at again. */
+    private static final long FACE_EXPOSURE_INTERVAL_NS = 400_000_000L;
+    /** Time without a face after which the camera gets its own exposure back. */
+    private static final long FACE_EXPOSURE_FACE_LOST_NS = 800_000_000L;
     private int faceExposureSteps;
     private String faceExposureCameraId;
     private long faceExposureChangedNs;
-    /** Exposure compensation steps of the request now repeating for the recording camera. */
+    private long faceExposureSeenNs;
+    private int faceExposureSteadyResults;
+    private float faceExposureLastExposure;
     private int requestedExposureSteps;
-    private final float[] exposureMeter = new float[3];
-    private boolean brightScene;
 
     /**
-     * Exposes for the face without giving up the highlights. The camera's own auto exposure
-     * balances the whole view: a face in front of a window comes out dark, a window behind a
-     * face blown out. The picture meter reports three things, and the exposure compensation
-     * follows them in small steps, each only after the camera has settled on the previous one:
+     * Gives a face that is too dark for the Shadows curve more exposure, through the camera's
+     * exposure compensation. This is for a face in front of a window or a lamp: auto exposure
+     * holds back for the bright background and the face comes out a fraction of what the curve
+     * can brighten without grain. Any other face leaves the camera's own exposure alone.
      *
-     * <ul>
-     * <li>a face away from its brightness pulls the exposure towards it;</li>
-     * <li>without a face the exposure returns to the camera's own;</li>
-     * <li>in a bright scene blown highlights pull the exposure down, and limit how far it is
-     * raised: with a face a little below its brightness, without one as far as the darker part
-     * of the picture allows. The second tone curve brightens the rest back.</li>
-     * </ul>
-     *
-     * <p>A dim scene gets no such protection. Its window or lamp blows out, as it does with the
-     * camera's own exposure, because the alternative is a grainy face.
+     * <p>The steps only ever add exposure. They are taken back when the face has become bright
+     * without them, or has left the picture.
      */
     private void trackFaceExposure(@NonNull TotalCaptureResult result) {
         RoundVideoGlProcessor processor = glProcessor;
         CameraCharacteristics current = characteristics;
-        if (processor == null || current == null) return;
+        if (processor == null || current == null || !exposureSettled) return;
+        Integer state = result.get(CaptureResult.CONTROL_AE_STATE);
+        Integer applied = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
+        Integer sensitivity = result.get(CaptureResult.SENSOR_SENSITIVITY);
+        Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+        boolean settled = state != null && applied != null && sensitivity != null && exposureNs != null
+                && (state == CaptureResult.CONTROL_AE_STATE_CONVERGED
+                || state == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+                || state == CaptureResult.CONTROL_AE_STATE_LOCKED)
+                && applied == requestedExposureSteps;
+        if (!settled) {
+            faceExposureSteadyResults = 0;
+            return;
+        }
+        float exposure = (float) sensitivity * exposureNs * (boost == null ? 100 : boost);
+        boolean steady = faceExposureSteadyResults > 0
+                && Math.abs(exposure - faceExposureLastExposure)
+                <= faceExposureLastExposure * FACE_EXPOSURE_STEADY_SHARE;
+        faceExposureLastExposure = exposure;
+        faceExposureSteadyResults = steady ? faceExposureSteadyResults + 1 : 1;
+        if (faceExposureSteadyResults < FACE_EXPOSURE_STEADY_RESULTS) return;
         long nowNs = SystemClock.elapsedRealtimeNanos();
         if (nowNs - faceExposureChangedNs < FACE_EXPOSURE_INTERVAL_NS) return;
-        Integer state = result.get(CaptureResult.CONTROL_AE_STATE);
-        if (state != null && state == CaptureResult.CONTROL_AE_STATE_SEARCHING) return;
-        Integer applied = result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION);
-        if (applied == null || applied != requestedExposureSteps) return;
         Range<Integer> range = current.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
         Rational step = current.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
         if (range == null || step == null || step.floatValue() <= 0f) return;
         float stepEv = step.floatValue();
-        processor.getExposureMeter(exposureMeter);
-        float faceEv = exposureMeter[0];
-        float highlightRoomEv = exposureMeter[1];
-        float shadowRoomEv = exposureMeter[2];
-        if (Float.isNaN(highlightRoomEv) || Float.isNaN(shadowRoomEv)) return;
-        Integer sensitivity = result.get(CaptureResult.SENSOR_SENSITIVITY);
-        if (sensitivity != null) {
-            Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
-            Long exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
-            // What the scene asks for, not what the steps taken here made of it.
-            float iso = sensitivity * (boost == null ? 100 : boost) / 100f
-                    * (exposureNs == null ? 1f : Math.min(1f, exposureNs / FULL_FRAME_EXPOSURE_NS))
-                    * (float) Math.pow(2.0, -faceExposureSteps * stepEv);
-            if (iso <= BRIGHT_SCENE_ISO) {
-                brightScene = true;
-            } else if (iso >= DIM_SCENE_ISO) {
-                brightScene = false;
-            }
-        }
-        boolean face = !Float.isNaN(faceEv);
-        float wantedEv = face ? faceEv : -faceExposureSteps * stepEv;
-        float changeEv;
-        if (!brightScene) {
-            changeEv = wantedEv;
-        } else {
-            if (face) {
-                shadowRoomEv = FACE_EXPOSURE_HIGHLIGHT_ROOM_EV - faceEv;
-            }
-            if (highlightRoomEv < 0f) {
-                changeEv = Math.min(
-                        wantedEv,
-                        Math.max(-FACE_EXPOSURE_HIGHLIGHT_PULL_EV, -shadowRoomEv)
-                );
-            } else if (wantedEv > 0f) {
-                changeEv = Math.min(
-                        wantedEv,
-                        Math.max(highlightRoomEv - FACE_EXPOSURE_HIGHLIGHT_MARGIN_EV, -shadowRoomEv)
-                );
-            } else {
-                changeEv = wantedEv;
-            }
-        }
-        int change = 0;
-        if (Math.abs(changeEv) > FACE_EXPOSURE_DEADBAND_EV) {
-            change = Math.round(clamp(
-                    changeEv * FACE_EXPOSURE_GAIN,
-                    -FACE_EXPOSURE_MAXIMUM_DARKENING_EV,
-                    FACE_EXPOSURE_MAXIMUM_BRIGHTENING_EV
-            ) / stepEv);
-        } else if (!face && faceExposureSteps > 0) {
-            // The last steps back to the camera's own exposure; darker is always safe.
-            change = -1;
+        float faceEv = processor.getFaceExposureErrorEv();
+        int wanted = faceExposureSteps;
+        if (!Float.isNaN(faceEv)) {
+            faceExposureSeenNs = nowNs;
+            wanted += Math.round(faceEv * FACE_EXPOSURE_GAIN / stepEv);
+        } else if (nowNs - faceExposureSeenNs > FACE_EXPOSURE_FACE_LOST_NS) {
+            wanted = 0;
         }
         int base = requestedExposureSteps - faceExposureSteps;
-        int wanted = Math.max(
-                Math.max(Math.round(FACE_EXPOSURE_MINIMUM_EV / stepEv), range.getLower() - base),
-                Math.min(
-                        Math.min(Math.round(FACE_EXPOSURE_MAXIMUM_EV / stepEv), range.getUpper() - base),
-                        faceExposureSteps + change
-                )
-        );
-        processor.setExposureTrimEv(wanted * stepEv, brightScene);
+        wanted = Math.max(0, Math.min(
+                Math.min(Math.round(FACE_EXPOSURE_MAXIMUM_EV / stepEv), range.getUpper() - base),
+                wanted
+        ));
         if (wanted == faceExposureSteps) return;
         diagnostics.log("face exposure: steps " + faceExposureSteps + " -> " + wanted
-                + ", faceEv=" + faceEv + ", highlightRoomEv=" + highlightRoomEv
-                + ", shadowRoomEv=" + shadowRoomEv + ", bright=" + brightScene
-                + ", iso=" + sensitivity
-                + ", aeState=" + state);
+                + ", faceEv=" + faceEv + ", aeState=" + state + ", iso=" + sensitivity
+                + ", boost=" + boost + ", exposureNs=" + exposureNs);
         faceExposureSteps = wanted;
         faceExposureChangedNs = nowNs;
+        faceExposureSteadyResults = 0;
+        processor.setExposureTrimEv(wanted * stepEv);
         applyRepeatingRequest();
     }
 
@@ -1909,7 +1857,7 @@ final class RoundVideoCameraController {
             faceExposureCameraId = selection.id;
             faceExposureSteps = 0;
             RoundVideoGlProcessor processor = glProcessor;
-            if (processor != null) processor.setExposureTrimEv(0f, false);
+            if (processor != null) processor.setExposureTrimEv(0f);
         }
         int exposureSteps = applyExposureBoost(
                 builder,
@@ -1918,8 +1866,8 @@ final class RoundVideoCameraController {
                 logConfiguration
         );
         if (activeControls) requestedExposureSteps = exposureSteps;
-        applyAntibanding(builder, selection.characteristics, logConfiguration);
         applyMeteringRegion(builder, selection.characteristics, logConfiguration);
+        applyAntibanding(builder, selection.characteristics, logConfiguration);
         if (selection.fpsRange != null) {
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selection.fpsRange);
             if (logConfiguration) {
@@ -2209,10 +2157,12 @@ final class RoundVideoCameraController {
     }
 
     /**
-     * Asks auto exposure for a brighter picture, by the Brightness setting plus the steps the
-     * face added, see {@link #trackFaceExposure}. The camera gets there with sensor gain or a
-     * longer shutter time inside the allowed frame rate range, so the frame rate is not affected
-     * beyond what the low light setting already permits. Returns the steps asked for.
+     * Asks auto exposure for a brighter picture: the Brightness setting, plus the steps a dark
+     * face has asked for, see {@link #trackFaceExposure}. The camera gets there with sensor
+     * gain or a longer shutter time inside the allowed frame rate range, so the frame rate is
+     * not affected beyond what the low light setting already permits.
+     *
+     * @return the steps of exposure compensation requested
      */
     private int applyExposureBoost(
             @NonNull CaptureRequest.Builder builder,
@@ -2224,12 +2174,13 @@ final class RoundVideoCameraController {
                 CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE
         );
         Rational step = cameraCharacteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
-        if (range == null || step == null || step.floatValue() <= 0f) return 0;
+        if (range == null || step == null || step.floatValue() <= 0f || range.getUpper() <= 0) return 0;
         // At least one step: a camera with coarse steps should still brighten a little.
-        int steps = exposureBoost > 0f && range.getUpper() > 0
+        int steps = exposureBoost > 0f
                 ? Math.max(1, Math.round(exposureBoost / step.floatValue()))
                 : 0;
-        steps = Math.max(range.getLower(), Math.min(range.getUpper(), steps + faceSteps));
+        steps = Math.min(range.getUpper(), steps + Math.max(0, faceSteps));
+        if (steps <= 0) return 0;
         builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, steps);
         if (logConfiguration) {
             diagnostics.log("exposure compensation: steps=" + steps + ", step=" + step
@@ -2240,9 +2191,8 @@ final class RoundVideoCameraController {
     }
 
     /**
-     * Has auto exposure look only at the part of the sensor that ends up in the picture. The
-     * picture is a square from the middle of a much wider view, and a window or a lamp outside
-     * it would otherwise darken what is inside.
+     * Has auto exposure measure the part of the sensor that ends up in the video message. A
+     * window or lamp beside the circle then no longer darkens what is inside it.
      */
     private void applyMeteringRegion(
             @NonNull CaptureRequest.Builder builder,
